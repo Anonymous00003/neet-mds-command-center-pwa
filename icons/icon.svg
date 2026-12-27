@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="NEET MDS 2027 Command Center">
+  <rect width="512" height="512" rx="112" fill="#0f1419"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="#161d24" stroke="#2c3844" stroke-width="4"/>
+  <!-- Stylized minimal tooth silhouette symbolizing MDS -->
+  <path d="M188 134c-38 0-66 28-66 68 0 42 18 76 28 118 8 34 14 66 36 66 18 0 24-28 32-58 6-22 14-34 38-34s32 12 38 34c8 30 14 58 32 58 22 0 28-32 36-66 10-42 28-76 28-118 0-40-28-68-66-68-26 0-46 14-68 14s-42-14-68-14z" fill="none" stroke="#f59e0b" stroke-width="24" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- Ortho archwire curve across crown -->
+  <path d="M142 214c34 22 72 32 114 32s80-10 114-32" fill="none" stroke="#10b981" stroke-width="14" stroke-linecap="round"/>
+  <rect x="172" y="206" width="24" height="24" rx="4" fill="#10b981"/>
+  <rect x="244" y="220" width="24" height="24" rx="4" fill="#10b981"/>
+  <rect x="316" y="206" width="24" height="24" rx="4" fill="#10b981"/>
+  <!-- Small 27 mark -->
+  <text x="256" y="438" text-anchor="middle" fill="#e5e9ee" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="700" letter-spacing="4">MDS 27</text>
+</svg>
