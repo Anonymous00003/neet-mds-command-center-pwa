@@ -13,8 +13,8 @@ import {
   exportDocFromServer, buildOfflineTopicDocHtml, triggerBlobDownload, escapeHtml
 } from './sync.js';
 import { renderTabToday } from './tab-today.js';
-import { renderTabSkeleton } from './tab-skeleton.js';
-import { renderTabSync, setUploadGeneratedJson } from './tab-sync.js';
+import { renderTabSkeleton, applyGeneratedDraft, openAddNotesSubTab } from './tab-skeleton.js';
+import { renderTabSync } from './tab-sync.js';
 
 const DEFAULT_SETTINGS = {
   appsScriptUrl: WORKSPACE_CONFIG.defaultAppsScriptUrl || '',
@@ -121,6 +121,7 @@ function renderActiveTab() {
     onMarkRevisionDone: handleMarkRevisionDone,
     onQuickLogSession: handleQuickLogSession,
     onQuickLogMock: handleQuickLogMock,
+    onMirrorDailyTarget: handleMirrorDailyTarget,
     onUpdateSkeletonRow: handleUpdateSkeletonRow,
     onMarkPyqStatus: handleMarkPyqStatus,
     onExportTopicDoc: handleExportTopicDoc,
@@ -135,6 +136,7 @@ function renderActiveTab() {
     onRecDecision: handleRecDecision,
     onDeleteQueueItem: handleDeleteQueueItem,
     onCopyPrompt: handleCopyPrompt,
+    onJumpToAddNotes: () => { openAddNotesSubTab(); switchTab('skeleton'); },
     onToast: showToast
   };
 
@@ -213,6 +215,19 @@ async function handleQuickLogMock(entry) {
   });
   await refreshQueue();
   showToast(`Mock queued for LOG (M–S): ${entry.score}/${entry.maxScore} (${entry.pct}%).`, 'success');
+  renderActiveTab();
+}
+
+async function handleMirrorDailyTarget(entry) {
+  await enqueueSyncItem({
+    type: 'DAILY_TARGET_NOTE',
+    dedupeKey: `DT|${entry.date}`,
+    sheetTarget: 'Study Tracker v4 (LOG col L)',
+    summary: `Daily Target (${entry.goalHrs}h): ${entry.summaryText}`,
+    payload: entry
+  });
+  await refreshQueue();
+  showToast('Daily Target queued as a LOG note (optional mirror).', 'success');
   renderActiveTab();
 }
 
@@ -362,6 +377,7 @@ async function handlePullSnapshot() {
     if (snap.noteCoverage) state.data.noteCoverage = snap.noteCoverage;
     if (snap.skeletonRows) state.data.skeletonRows = snap.skeletonRows;
     if (snap.pyqHits) state.data.pyqHits = snap.pyqHits;
+    if (snap.pyqSummary) state.data.pyqSummary = snap.pyqSummary;
     if (snap.examinerSummaries) state.data.examinerSummaries = snap.examinerSummaries;
     state.data.isPreviewData = false;
     state.data.lastPulledAt = new Date().toISOString();
@@ -386,85 +402,93 @@ async function handleDownloadAllOfflinePack() {
   showToast(`Exported offline pack for ${covs.length} Topic Doc(s).`, 'success');
 }
 
-async function handleQueueSkeletonUpload(payload) {
+async function handleQueueSkeletonUpload(payload, opts = {}) {
   const subject = payload.subject;
   const topic = sanitizeTopicName(payload.topic);
   const incomingRows = payload.rows || [];
+  const dryPreviewOnly = Boolean(opts.dryPreviewOnly);
 
-  // Upsert into local cache immediately (preserve Revision_Status if != "Not Started")
+  // Calculate added/updated counts safely
   let added = 0;
   let updated = 0;
   for (const r of incomingRows) {
-    const idx = state.data.skeletonRows.findIndex(
+    const exists = state.data.skeletonRows.some(
       (ex) => ex.subject === subject && ex.topic === topic && String(ex.page) === String(r.page) && String(ex.qNo) === String(r.qNo)
     );
-    if (idx >= 0) {
-      const existing = state.data.skeletonRows[idx];
-      const keepStatus = existing.revisionStatus && existing.revisionStatus !== 'Not Started'
-        ? existing.revisionStatus
-        : (r.revisionStatus || 'Not Started');
-      state.data.skeletonRows[idx] = { ...existing, ...r, subject, topic, revisionStatus: keepStatus };
-      updated++;
+    if (exists) updated++;
+    else added++;
+  }
+
+  // Only mutate local Skeleton cache when user confirms LIVE push (not Dry-Run preview)
+  if (!dryPreviewOnly) {
+    for (const r of incomingRows) {
+      const idx = state.data.skeletonRows.findIndex(
+        (ex) => ex.subject === subject && ex.topic === topic && String(ex.page) === String(r.page) && String(ex.qNo) === String(r.qNo)
+      );
+      if (idx >= 0) {
+        const existing = state.data.skeletonRows[idx];
+        const keepStatus = existing.revisionStatus && existing.revisionStatus !== 'Not Started'
+          ? existing.revisionStatus
+          : (r.revisionStatus || 'Not Started');
+        state.data.skeletonRows[idx] = { ...existing, ...r, subject, topic, revisionStatus: keepStatus };
+      } else {
+        state.data.skeletonRows.push({
+          ...r,
+          subject,
+          topic,
+          revisionStatus: r.revisionStatus || 'Not Started',
+          reserveTag: r.reserveTag || '',
+          missType: r.missType || ''
+        });
+      }
+    }
+
+    const covIdx = state.data.noteCoverage.findIndex((c) => c.subject === subject && c.topic === topic);
+    const totalQs = state.data.skeletonRows.filter((r) => r.subject === subject && r.topic === topic).length;
+    if (covIdx >= 0) {
+      state.data.noteCoverage[covIdx].totalQs = totalQs;
+      state.data.noteCoverage[covIdx].notesPages = payload.pageRange || state.data.noteCoverage[covIdx].notesPages;
+      state.data.noteCoverage[covIdx].syncStatus = 'Queued Upsert';
     } else {
-      state.data.skeletonRows.push({
-        ...r,
+      state.data.noteCoverage.push({
         subject,
         topic,
-        revisionStatus: r.revisionStatus || 'Not Started',
-        reserveTag: r.reserveTag || '',
-        missType: r.missType || ''
-      });
-      added++;
-    }
-  }
-
-  // Upsert NOTE_COVERAGE row
-  const covIdx = state.data.noteCoverage.findIndex((c) => c.subject === subject && c.topic === topic);
-  const totalQs = state.data.skeletonRows.filter((r) => r.subject === subject && r.topic === topic).length;
-  if (covIdx >= 0) {
-    state.data.noteCoverage[covIdx].totalQs = totalQs;
-    state.data.noteCoverage[covIdx].notesPages = payload.pageRange || state.data.noteCoverage[covIdx].notesPages;
-    state.data.noteCoverage[covIdx].syncStatus = 'Queued Upsert';
-  } else {
-    state.data.noteCoverage.push({
-      subject,
-      topic,
-      notesPages: payload.pageRange || '—',
-      dateAdded: new Date().toISOString().slice(0, 10),
-      pyqIndexedThrough: '2026',
-      totalQs,
-      pyqHitsCount: 0,
-      deltaScanStatus: 'Current',
-      lastDeltaScan: new Date().toISOString().slice(0, 10),
-      docId: '',
-      docUrl: '',
-      syncStatus: 'Queued Upsert'
-    });
-  }
-
-  if (payload.examinerSummary) {
-    state.data.examinerSummaries[`${subject}::${topic}`] = payload.examinerSummary;
-  }
-
-  if (Array.isArray(payload.summaryRecs) && payload.summaryRecs.length > 0) {
-    for (const rec of payload.summaryRecs) {
-      state.data.summaryRecs.push({
-        id: `REC_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        subject,
-        topic,
-        status: 'pending',
-        ...rec
+        notesPages: payload.pageRange || '—',
+        dateAdded: new Date().toISOString().slice(0, 10),
+        pyqIndexedThrough: '2026',
+        totalQs,
+        pyqHitsCount: 0,
+        deltaScanStatus: 'UP_TO_DATE',
+        lastDeltaScan: new Date().toISOString().slice(0, 10),
+        docId: '',
+        docUrl: '',
+        syncStatus: 'Queued Upsert'
       });
     }
-  }
 
-  await persistData();
+    if (payload.examinerSummary) {
+      state.data.examinerSummaries[`${subject}::${topic}`] = payload.examinerSummary;
+    }
+
+    if (Array.isArray(payload.summaryRecs) && payload.summaryRecs.length > 0) {
+      for (const rec of payload.summaryRecs) {
+        state.data.summaryRecs.push({
+          id: `REC_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          subject,
+          topic,
+          status: 'pending',
+          ...rec
+        });
+      }
+    }
+    await persistData();
+  }
 
   await enqueueSyncItem({
     type: 'SKELETON_UPSERT_BATCH',
     dedupeKey: `SKEL_DOC|${subject}|${topic}|${payload.pageRange}`,
     sheetTarget: `Skeleton_Master (${subject}) + Google Doc`,
-    summary: `Upsert ${buildDocTitle(subject, topic)} (${added} new, ${updated} upd)`,
+    summary: `${dryPreviewOnly ? '[Preview] ' : ''}Upsert ${buildDocTitle(subject, topic)} (${added} new, ${updated} upd)`,
     payload: {
       subject,
       topic,
@@ -474,7 +498,11 @@ async function handleQueueSkeletonUpload(payload) {
     }
   });
   await refreshQueue();
-  showToast(`Queued ${buildDocTitle(subject, topic)}: ${added} added, ${updated} updated in place.`, 'success');
+  if (dryPreviewOnly) {
+    showToast(`Dry-Run preview ready: ${added} new, ${updated} update(s). Draft kept 24h.`, 'warn');
+  } else {
+    showToast(`Queued ${buildDocTitle(subject, topic)} for Sheet & Drive push.`, 'success');
+  }
   renderActiveTab();
 }
 
@@ -509,8 +537,8 @@ async function handleGenerateViaServer({ subject, topic, pageRange, files }) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'Generation failed');
-    setUploadGeneratedJson(JSON.stringify(data.skeleton, null, 2));
-    showToast('Skeleton JSON generated — review rule checks & Queue Upsert!', 'success');
+    applyGeneratedDraft(data.skeleton, JSON.stringify(data.skeleton, null, 2));
+    showToast('Draft generated — review in 5Q→5A preview (auto-saved 24h)!', 'success');
     renderActiveTab();
   } catch (err) {
     showToast(`Generation error: ${err.message}`, 'error');

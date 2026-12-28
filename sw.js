@@ -4,7 +4,7 @@
    Network-only for Google Apps Script / Sheets / Docs API calls.
    ========================================================================== */
 
-const CACHE_NAME = 'neet-mds-2027-v4';
+const CACHE_NAME = 'neet-mds-2027-v5';
 const APP_SHELL = [
   './',
   './index.html',

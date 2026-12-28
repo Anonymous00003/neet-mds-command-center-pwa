@@ -1395,3 +1395,162 @@ textarea.mono-area {
 }
 .link-item:hover { border-color: var(--accent); }
 .link-item small { color: var(--text-muted); display: block; font-size: 11px; }
+
+/* ==========================================================================
+   v5 Upgrades: Daily Target, Smart PYQ Intel Strip, Add Notes & Decluttered Sync
+   ========================================================================== */
+
+/* Daily Target & Subject-Hour Allocator */
+.dt-goal-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.dt-presets {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.dt-preset-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  padding: 4px 8px;
+  min-height: 30px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dt-preset-btn.active {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.dt-num-input {
+  width: 64px !important;
+  min-height: 34px !important;
+  padding: 4px 6px !important;
+  font-family: var(--font-mono);
+  font-size: 13px !important;
+  text-align: center;
+}
+.dt-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dt-row {
+  display: grid;
+  grid-template-columns: 1fr 64px auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.dt-row select {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.dt-rm-btn {
+  min-height: 32px;
+  padding: 2px 8px;
+}
+.dt-rm-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Smart PYQ & Coverage Intelligence Strip */
+.intel-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.intel-cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 7px 8px;
+  min-width: 0;
+  text-align: center;
+}
+.intel-lbl {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+.intel-cell strong {
+  display: block;
+  font-size: 12px;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Add Notes auto-covered page hint */
+.covered-hint {
+  font-size: 12px;
+  color: var(--info-text);
+  background: var(--info-dim);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: var(--radius-xs);
+  padding: 6px 9px;
+}
+
+/* Compact pending PYQ counter (replaces empty placeholder shells) */
+.compact-pending-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 9px;
+  padding: 9px 11px;
+  background: var(--surface-sunken);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Collapsible Pending Queue summary & Review (N) pill */
+.collapse-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--text-secondary);
+}
+.collapse-summary::-webkit-details-marker { display: none; }
+.collapse-summary::before {
+  content: '▸';
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+details[open] > .collapse-summary::before {
+  content: '▾';
+}
+.collapse-summary > span:first-child {
+  margin-right: auto;
+}
+.review-pill-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

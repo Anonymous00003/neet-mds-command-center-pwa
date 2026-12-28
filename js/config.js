@@ -89,6 +89,29 @@ export const BADGE_LEGEND = [
 ];
 
 export const MISS_TYPES = ['', 'Concept', 'Recall', 'Trap'];
+export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24-hour draft auto-expiry
+
+export function parseMaxCoveredPage(noteCoverageRows, subjectCode) {
+  const rows = (noteCoverageRows || []).filter((c) => c.subject === subjectCode);
+  let maxPage = 0;
+  for (const r of rows) {
+    const raw = String(r.notesPages || '');
+    const nums = raw.match(/\d+/g);
+    if (!nums) continue;
+    for (const n of nums) {
+      const val = Number(n);
+      if (Number.isFinite(val) && val > maxPage) maxPage = val;
+    }
+  }
+  return maxPage;
+}
+
+export function suggestNextPageRange(noteCoverageRows, subjectCode, batchSize = 6) {
+  const maxPage = parseMaxCoveredPage(noteCoverageRows, subjectCode);
+  const start = maxPage + 1;
+  const end = start + batchSize - 1;
+  return { maxPage, suggested: `P${start}-P${end}` };
+}
 
 export function buildSkeletonPrompt(subjectCode, topic, pageRange) {
   return `You are creating a NEET MDS 2027 Active Recall Skeleton + Google Doc for:

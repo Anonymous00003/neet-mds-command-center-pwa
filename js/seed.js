@@ -827,5 +827,11 @@ export const INITIAL_SEED_DATA = {
       text: 'Emphasize ANB > 4° Class II cutoff + SN tilt cross-check using Wits.',
       status: 'pending'
     }
-  ]
+  ],
+
+  pyqSummary: {
+    ORTHO: { subject: 'ORTHO', total: 302, covered: 35, notYet: 267, coveragePct: '11.6%', aiGuess: 302, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 14, era2017Covered: 5, pendingPlaceholders: 19 },
+    CONS: { subject: 'CONS', total: 118, covered: 3, notYet: 115, coveragePct: '2.5%', aiGuess: 118, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 8, era2017Covered: 1, pendingPlaceholders: 4 },
+    OP: { subject: 'OP', total: 142, covered: 0, notYet: 142, coveragePct: '0.0%', aiGuess: 142, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 10, era2017Covered: 0, pendingPlaceholders: 0 }
+  }
 };

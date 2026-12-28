@@ -345,6 +345,41 @@ function pullSnapshot_(ids) {
     }
   }
 
+  // 2b) Study Tracker v4 — SUBJECTS (read-only: per-subject hrs & GOAT Qs remaining)
+  const subjectStats = {};
+  const subjSh = trackerSs.getSheetByName('SUBJECTS');
+  if (subjSh && subjSh.getLastRow() >= 6) {
+    const sVals = subjSh.getRange(6, 1, Math.min(subjSh.getLastRow() - 5, 22), 12).getDisplayValues();
+    sVals.forEach(function(r) {
+      const code = String(r[0] || '').trim();
+      if (!code) return;
+      const goatTotal = Number(r[10]) || 0;
+      const goatDone = Number(r[11]) || 0;
+      subjectStats[code] = {
+        subject: code,
+        lectureHrs: parseFloat(r[2]) || 0,
+        watchedHrs: parseFloat(r[3]) || 0,
+        leftHrs: parseFloat(r[4]) || 0,
+        donePct: String(r[5] || '0%'),
+        wbTotal: Number(r[8]) || 0,
+        wbDone: Number(r[9]) || 0,
+        goatTotal: goatTotal,
+        goatDone: goatDone,
+        goatLeft: Math.max(0, goatTotal - goatDone)
+      };
+    });
+  }
+
+  // Attach GOAT remaining count directly to watch plan lanes when available
+  watchPlan.forEach(function(wp) {
+    const st = subjectStats[wp.subject];
+    if (st) {
+      wp.goatTotal = st.goatTotal;
+      wp.goatDone = st.goatDone;
+      wp.goatLeft = st.goatLeft;
+    }
+  });
+
   // 3) Skeleton Master — NOTE_COVERAGE (Row 1 header, A-I)
   const noteCoverage = [];
   const covSh = skelSs.getSheetByName('NOTE_COVERAGE');
@@ -397,7 +432,70 @@ function pullSnapshot_(ids) {
     });
   });
 
-  // 5) PYQ Master — PYQ_HITS (Header Row 5, A-O; col M Checked? (Y), col N key FORMULA, col O NEW Suggested_Status)
+  // 5a) PYQ Master — PYQ_SUMMARY (read-only: per-subject coverage %, uncovered/reverse-audit, VVV Imp)
+  const pyqSummary = {};
+  const pyqSumSh = pyqSs.getSheetByName('PYQ_SUMMARY');
+  if (pyqSumSh && pyqSumSh.getLastRow() >= 6) {
+    const sumVals = pyqSumSh.getRange(6, 1, Math.min(pyqSumSh.getLastRow() - 5, 22), 10).getDisplayValues();
+    sumVals.forEach(function(r) {
+      const code = String(r[0] || '').trim();
+      if (!code || code.toUpperCase() === 'TOTAL') return;
+      pyqSummary[code] = {
+        subject: code,
+        total: parseInt(String(r[1] || '0').replace(/,/g, ''), 10) || 0,
+        covered: parseInt(String(r[2] || '0').replace(/,/g, ''), 10) || 0,
+        notYet: parseInt(String(r[3] || '0').replace(/,/g, ''), 10) || 0,
+        coveragePct: String(r[4] || '0.0%'),
+        aiGuess: parseInt(String(r[5] || '0').replace(/,/g, ''), 10) || 0,
+        vvvTotal: parseInt(String(r[6] || '0').replace(/,/g, ''), 10) || 0,
+        vvvCovered: parseInt(String(r[7] || '0').replace(/,/g, ''), 10) || 0,
+        vvvPct: String(r[8] || ''),
+        verdict: String(r[9] || ''),
+        era2017Total: 0,
+        era2017Covered: 0,
+        pendingPlaceholders: 0
+      };
+    });
+  }
+
+  // 5b) PYQ Master — PYQ_INDEX read-only lookup map (year|qNo -> stem, options A-D, correct, eraScore, trap)
+  // NEVER writes to PYQ_INDEX (cols M-R are live formulas).
+  const pyqIndexMap = {};
+  const idxSh = pyqSs.getSheetByName('PYQ_INDEX');
+  if (idxSh && idxSh.getLastRow() > PYQ_HEADER_ROW) {
+    const idxLast = idxSh.getLastRow();
+    const idxCols = Math.min(19, Math.max(18, idxSh.getLastColumn()));
+    const idxVals = idxSh.getRange(PYQ_HEADER_ROW + 1, 1, idxLast - PYQ_HEADER_ROW, idxCols).getDisplayValues();
+    idxVals.forEach(function(r) {
+      const yr = String(r[0] || '').trim();
+      const qNo = String(r[1] || '').trim();
+      const subj = String(r[3] || '').trim();
+      const covered = String(r[12] || '').trim().toLowerCase() === 'covered';
+      const eraScore = parseInt(String(r[15] || '0'), 10) || 0;
+      if (subj && pyqSummary[subj] && eraScore >= 4) {
+        pyqSummary[subj].era2017Total++;
+        if (covered) pyqSummary[subj].era2017Covered++;
+      }
+      if (!yr || !qNo) return;
+      pyqIndexMap[yr + '|' + qNo] = {
+        stem: String(r[5] || '').trim(),
+        options: {
+          A: String(r[6] || '').trim(),
+          B: String(r[7] || '').trim(),
+          C: String(r[8] || '').trim(),
+          D: String(r[9] || '').trim()
+        },
+        correct: String(r[10] || '').trim(),
+        answerSource: String(r[11] || 'PYQ_INDEX').trim(),
+        eraScore: eraScore,
+        importance: String(r[16] || '').trim(),
+        buzzTrap: String(r[18] || '').trim()
+      };
+    });
+  }
+
+  // 5c) PYQ Master — PYQ_HITS (Header Row 5, A-O; col M Checked? (Y), col N key FORMULA, col O NEW Suggested_Status)
+  // Empty NONE placeholder rows are counted into pyqSummary[subj].pendingPlaceholders instead of sent as blank cards.
   const pyqHits = [];
   const hitsSh = pyqSs.getSheetByName('PYQ_HITS');
   if (hitsSh && hitsSh.getLastRow() > PYQ_HEADER_ROW) {
@@ -411,9 +509,25 @@ function pullSnapshot_(ids) {
       const pyqYear = String(r[4] || '').trim();
       const pyqQNo = String(r[5] || '').trim();
       const pyqFilePage = String(r[6] || '').trim();
+      const rawAsked = String(r[7] || '').trim();
+      const whatNotesSay = String(r[8] || '').trim();
       const checkedY = String(r[12] || '').trim();
       const suggestedStatus = String(r[14] || 'Suggested').trim() || 'Suggested'; // col O
+
+      const joined = (pyqYear && pyqQNo && pyqQNo !== 'NONE') ? (pyqIndexMap[pyqYear + '|' + pyqQNo] || null) : null;
+      const stem = (joined && joined.stem) || rawAsked;
+      const hasContent = Boolean(stem && pyqQNo && pyqQNo !== 'NONE');
+
+      if (!hasContent) {
+        if (!pyqSummary[subj]) {
+          pyqSummary[subj] = { subject: subj, total: 0, covered: 0, notYet: 0, coveragePct: '0.0%', aiGuess: 0, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: '', era2017Total: 0, era2017Covered: 0, pendingPlaceholders: 0 };
+        }
+        pyqSummary[subj].pendingPlaceholders = (pyqSummary[subj].pendingPlaceholders || 0) + 1;
+        return;
+      }
+
       const compositeKey = subj + '|' + (pyqFilePage || notesPage) + '|' + pyqYear + '|' + pyqQNo;
+      const eraScore = joined ? joined.eraScore : (pyqYear.match(/202\d|201[7-9]/) ? 4 : 2);
       pyqHits.push({
         compositeKey: compositeKey,
         subject: subj,
@@ -421,21 +535,23 @@ function pullSnapshot_(ids) {
         notesPage: notesPage,
         s1QNo: String(r[3] || '').trim(),
         year: pyqYear || 'N/A',
-        qNo: pyqQNo || 'NONE',
+        qNo: pyqQNo,
         pdfPage: pyqFilePage,
-        stem: String(r[7] || ''), // What was asked
-        whatNotesSay: String(r[8] || ''),
+        stem: stem,
+        whatNotesSay: whatNotesSay,
         matchType: String(r[9] || ''),
         matchedIn: String(r[10] || ''),
         yearsAsked: String(r[11] || ''),
         checkedY: checkedY,
-        readyState: pyqQNo && pyqQNo !== 'NONE' ? 'READY' : 'PENDING',
-        priority: (pyqYear.match(/202\d|201[7-9]/) ? 'HIGH' : 'MED'),
+        readyState: 'READY',
+        eraScore: eraScore,
+        importance: joined ? joined.importance : '',
+        priority: eraScore >= 4 ? 'HIGH' : 'MED',
         suggestedStatus: suggestedStatus,
-        options: { A: '', B: '', C: '', D: '' },
-        correct: '',
-        answerSource: 'PYQ_HITS',
-        buzzTrap: String(r[8] || '')
+        options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
+        correct: joined ? joined.correct : '',
+        answerSource: joined ? joined.answerSource : 'PYQ_HITS',
+        buzzTrap: (joined && joined.buzzTrap) || whatNotesSay
       });
     });
   }
@@ -458,7 +574,7 @@ function pullSnapshot_(ids) {
 
   return {
     ok: true,
-    schemasVerified: '2026-12-27',
+    schemasVerified: '2026-12-28',
     tracker: {
       asOfDate: new Date().toISOString().slice(0, 10),
       releasedHrs: releasedHrs,
@@ -468,12 +584,14 @@ function pullSnapshot_(ids) {
       forecastRemark: forecastRemark,
       watchPlan: watchPlan,
       revisions: revisions,
-      mocks: mocks
+      mocks: mocks,
+      subjectStats: subjectStats
     },
     noteCoverage: noteCoverage,
     skeletonRows: skeletonRows,
     pyqHits: pyqHits,
-    note: 'Live read-only snapshot loaded from DASHBOARD!A6:M12, REVISIONS, NOTE_COVERAGE, all populated Skeleton tabs, and PYQ_HITS (col O).'
+    pyqSummary: pyqSummary,
+    note: 'Live read-only snapshot loaded with SUBJECTS GOAT stats, PYQ_SUMMARY coverage %, and PYQ_INDEX read-only join (col O status protected).'
   };
 }
 
@@ -531,6 +649,18 @@ function batchSync_(ids, body) {
         switch (item.type) {
           case 'LOG_SESSION':
             appendTrackerLog_(trackerSs, item.payload, item.id);
+            break;
+          case 'DAILY_TARGET_NOTE':
+            appendTrackerLog_(trackerSs, {
+              date: item.payload.date,
+              subject: 'PLAN',
+              lane: 'Daily Target',
+              watchMin: '',
+              wbPages: '',
+              quizMin: '',
+              goatQs: '',
+              note: 'Goal ' + item.payload.goalHrs + 'h | ' + item.payload.summaryText
+            }, item.id);
             break;
           case 'LOG_MOCK':
             appendMockToLog_(trackerSs, item.payload, item.id);

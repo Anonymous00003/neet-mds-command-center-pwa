@@ -25,7 +25,7 @@ export function buildDryRunDiff(queue, pendingSummaryRecs = []) {
             ? 'REVISIONS read-only -> increments LOG!K (Revisions done 0-5)'
             : item.type === 'LOG_MOCK'
               ? 'MOCK_SHEET untouched -> writes LOG cols A-B, I-J, L-S'
-              : item.type === 'LOG_SESSION'
+              : item.type === 'LOG_SESSION' || item.type === 'DAILY_TARGET_NOTE'
                 ? 'DASHBOARD/PLANNER untouched -> appends LOG 19-col (row <= 1000)'
                 : 'Revision_Status preserved if != "Not Started"',
       payloadPreview: item.payload
