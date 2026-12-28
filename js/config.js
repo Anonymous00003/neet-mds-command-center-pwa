@@ -113,6 +113,28 @@ export function suggestNextPageRange(noteCoverageRows, subjectCode, batchSize = 
   return { maxPage, suggested: `P${start}-P${end}` };
 }
 
+export function addDaysISO(isoDate, days) {
+  const d = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  d.setDate(d.getDate() + Number(days));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// Default NEET MDS 2027 Test Schedule (end date defaults to start + 3 days / 72h window)
+export const MOCK_SCHEDULE_SEED = [
+  { id: 'NM12_GS', name: 'NM#12 GEN SURG', subjects: ['GEN SX'], startDate: '2027-01-02', endDate: addDaysISO('2027-01-02', 3), type: 'NM' },
+  { id: 'GT06', name: 'GT#06 (Full Paper)', subjects: [], startDate: '2027-01-03', endDate: addDaysISO('2027-01-03', 3), type: 'GT' },
+  { id: 'NM14_PROS', name: 'NM#14 PROSTHO', subjects: ['PROSTHO'], startDate: '2027-01-09', endDate: addDaysISO('2027-01-09', 3), type: 'NM' },
+  { id: 'NM15', name: 'NM#15', subjects: [], startDate: '2027-01-10', endDate: addDaysISO('2027-01-10', 3), type: 'NM' },
+  { id: 'NM16_DM', name: 'NM#16 DENTAL MATERIALS', subjects: ['DM'], startDate: '2027-01-16', endDate: addDaysISO('2027-01-16', 3), type: 'NM' },
+  { id: 'GT08', name: 'GT#08 (Full Paper)', subjects: [], startDate: '2027-01-17', endDate: addDaysISO('2027-01-17', 3), type: 'GT' },
+  { id: 'NM18_19_OPOMR', name: 'NM#18/19 OPAT+OMR', subjects: ['OP', 'OMR'], startDate: '2027-01-23', endDate: addDaysISO('2027-01-23', 3), type: 'NM' },
+  { id: 'GT09', name: 'GT#09 (Full Paper)', subjects: [], startDate: '2027-01-24', endDate: addDaysISO('2027-01-24', 3), type: 'GT' }
+];
+
 export function buildSkeletonPrompt(subjectCode, topic, pageRange) {
   return `You are creating a NEET MDS 2027 Active Recall Skeleton + Google Doc for:
 Subject Code: ${subjectCode}

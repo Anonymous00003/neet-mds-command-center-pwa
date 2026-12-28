@@ -1,24 +1,30 @@
 /* ==========================================================================
-   TAB 1: Clean, Topper-Level "Today" Cockpit (No Playback-Speed Math)
-   - Lecture hours covered vs. left + days to 14-Mar / 15-Mar hard cap
-   - Simple Daily Target & Subject-Hour Allocator (persisted in localStorage)
-     showing instant On Target vs. Short by X hr + optional Sheet LOG mirror
-   - Exact Watch Lane details (FROM/TO timestamp, Quiz, WB, GOAT Qs remaining)
-   - Top 3 most overdue Revisions with "Show all" toggle
-   - Mock Countdown & compact Quick Log (Lecture/Quiz + Mock OMR +4/−1)
+   TAB 1: Today Cockpit (v6)
+   Order:
+     1. Hero Metrics (Covered, Hours Left, Forecast) + Progress Bar
+     2. Watch Lanes — matches EVERY subject in Daily Target (NO "OLD"/"NEW" tags),
+        shows FROM/TO timestamps, left hrs, % left, and <=1.0h finish/overflow banner
+     3. Revisions Due — top 3 most overdue with "Show all" toggle
+     4. Editable Mock Window & Pace Calculator (seeded NEET MDS 2027 schedule,
+        default End = Start + 3d, editable dates persisted in localStorage)
+     5. Dynamic Daily Target & Subject-Hour Allocator (placed at bottom above Quick Log;
+        floor = remainingLectureHrs / daysUntil(2027-03-14), NO 4h downgrade)
+     6. Quick Log (Lecture / Quiz + Mock OMR +4/−1)
    ========================================================================== */
 
-import { PLANNER_DEFAULTS, SUBJECT_CODES } from './config.js';
+import { PLANNER_DEFAULTS, SUBJECT_CODES, MOCK_SCHEDULE_SEED, addDaysISO } from './config.js';
 import { escapeHtml } from './sync.js';
 
 const DAILY_TARGET_KEY = 'mds27:daily_target_v1';
+const MOCK_SCHEDULE_KEY = 'mds27:mock_schedule_v1';
+const MOCK_SELECTED_KEY = 'mds27:mock_selected_v1';
 
 const DEFAULT_DAILY_TARGET = {
-  goalHrs: 5.0,
+  goalHrs: 6.0,
   rows: [
     { subject: 'CONS', hrs: 2.5 },
-    { subject: 'PHARMA', hrs: 2.0 },
-    { subject: 'ORTHO', hrs: 0.5 }
+    { subject: 'PHARMA', hrs: 2.5 },
+    { subject: 'ORTHO', hrs: 1.0 }
   ]
 };
 
@@ -27,9 +33,9 @@ function loadDailyTarget() {
     const raw = localStorage.getItem(DAILY_TARGET_KEY);
     if (!raw) return structuredClone(DEFAULT_DAILY_TARGET);
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed.rows)) return structuredClone(DEFAULT_DAILY_TARGET);
+    if (!Array.isArray(parsed.rows) || parsed.rows.length === 0) return structuredClone(DEFAULT_DAILY_TARGET);
     return {
-      goalHrs: Number(parsed.goalHrs) > 0 ? Number(parsed.goalHrs) : 5.0,
+      goalHrs: Number(parsed.goalHrs) > 0 ? Number(parsed.goalHrs) : 6.0,
       rows: parsed.rows.map((r) => ({
         subject: SUBJECT_CODES.includes(r.subject) ? r.subject : 'ORTHO',
         hrs: Math.max(0, Number(r.hrs) || 0)
@@ -41,9 +47,35 @@ function loadDailyTarget() {
 }
 
 function saveDailyTarget(target) {
+  try { localStorage.setItem(DAILY_TARGET_KEY, JSON.stringify(target)); } catch {}
+}
+
+function loadMockSchedule() {
   try {
-    localStorage.setItem(DAILY_TARGET_KEY, JSON.stringify(target));
+    const raw = localStorage.getItem(MOCK_SCHEDULE_KEY);
+    if (!raw) return structuredClone(MOCK_SCHEDULE_SEED);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return structuredClone(MOCK_SCHEDULE_SEED);
+    return parsed;
+  } catch {
+    return structuredClone(MOCK_SCHEDULE_SEED);
+  }
+}
+
+function saveMockSchedule(list) {
+  try { localStorage.setItem(MOCK_SCHEDULE_KEY, JSON.stringify(list)); } catch {}
+}
+
+function loadSelectedMockId(list) {
+  try {
+    const id = localStorage.getItem(MOCK_SELECTED_KEY);
+    if (id && list.some((m) => m.id === id)) return id;
   } catch {}
+  return list[0]?.id || '';
+}
+
+function saveSelectedMockId(id) {
+  try { localStorage.setItem(MOCK_SELECTED_KEY, id); } catch {}
 }
 
 function fmtHrs(val) {
@@ -74,34 +106,114 @@ function formatShortDate(iso) {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' });
 }
 
+function stripOldPrefix(text) {
+  return String(text || '').replace(/^\s*(OLD|NEW)\s*\d+\s*[:\-–·]?\s*/i, '').trim();
+}
+
+function getSubjectLeftMeta(subj, watchPlan, subjectStats) {
+  const lane = (watchPlan || []).find((l) => String(l.subject || '').toUpperCase() === String(subj || '').toUpperCase()) || null;
+  const st = (subjectStats || {})[subj] || null;
+
+  let leftHrs = null;
+  if (st && Number.isFinite(Number(st.leftHrs)) && (Number(st.lectureHrs) > 0 || Number(st.leftHrs) > 0)) {
+    leftHrs = Number(st.leftHrs);
+  } else if (lane && Number.isFinite(Number(lane.leftHrs)) && Number(lane.leftHrs) > 0) {
+    leftHrs = Number(lane.leftHrs);
+  } else if (lane && Number(lane.leftHrs) === 0 && Number(lane.pct) >= 100) {
+    leftHrs = 0;
+  }
+
+  let totalHrs = st && Number(st.lectureHrs) > 0 ? Number(st.lectureHrs) : null;
+  let pctLeft = null;
+  if (totalHrs && leftHrs !== null) {
+    pctLeft = Math.round((leftHrs / totalHrs) * 100);
+  } else if (lane && Number.isFinite(Number(lane.pct))) {
+    pctLeft = Math.max(0, Math.min(100, 100 - Number(lane.pct)));
+  }
+
+  return { lane, st, leftHrs, totalHrs, pctLeft };
+}
+
 let activeLogMode = 'session'; // 'session' | 'mock'
 let showAllRevisions = false;
+let floorLockMsg = '';
 let dailyTarget = loadDailyTarget();
+let mockSchedule = loadMockSchedule();
+let selectedMockId = loadSelectedMockId(mockSchedule);
+let showAddMockForm = false;
 
 export function renderTabToday(container, ctx) {
-  const { state, onMarkRevisionDone, onQuickLogSession, onQuickLogMock, onMirrorDailyTarget } = ctx;
+  const { state, onMarkRevisionDone, onQuickLogSession, onQuickLogMock, onMirrorDailyTarget, onToast } = ctx;
   const tracker = state.data.tracker;
   const todayIso = getTodayISO();
 
-  const daysToTarget = daysBetween(todayIso, PLANNER_DEFAULTS.firstReadTargetDate);
+  const daysToTarget = Math.max(1, daysBetween(todayIso, PLANNER_DEFAULTS.firstReadTargetDate));
   const daysToHardCap = daysBetween(todayIso, PLANNER_DEFAULTS.firstReadHardCapDate);
-  const watchedPct = tracker.releasedHrs > 0
-    ? Math.min(100, Math.round((tracker.watchedHrs / tracker.releasedHrs) * 100))
-    : 0;
+  const releasedHrs = Number(tracker.releasedHrs) || 0;
+  const watchedHrs = Number(tracker.watchedHrs) || 0;
+  const totalLeftHrs = Math.max(0, Number(tracker.leftHrs) || 0);
+  const watchedPct = releasedHrs > 0 ? Math.min(100, Math.round((watchedHrs / releasedHrs) * 100)) : 0;
+  const overallPctLeft = releasedHrs > 0 ? Math.round((totalLeftHrs / releasedHrs) * 100) : 0;
 
-  // Daily Target calculations (straight hours — ZERO playback-speed math)
-  const allocatedHrs = dailyTarget.rows.reduce((sum, r) => sum + (Number(r.hrs) || 0), 0);
+  // Dynamic Daily Target FLOOR = deadline pace to 2027-03-14 (rounded cleanly up to 1 decimal)
+  const dynamicTargetHrs = Math.max(0.5, Math.ceil((totalLeftHrs / daysToTarget) * 10) / 10);
+
+  // Enforce floor so goal never sits below deadline pace
+  if (Number(dailyTarget.goalHrs) < dynamicTargetHrs) {
+    dailyTarget.goalHrs = dynamicTargetHrs;
+    saveDailyTarget(dailyTarget);
+  }
+
+  // Daily Target totals
+  const allocatedHrs = Number(dailyTarget.rows.reduce((sum, r) => sum + (Number(r.hrs) || 0), 0).toFixed(2));
   const diffHrs = Number((allocatedHrs - dailyTarget.goalHrs).toFixed(2));
   const isOnTarget = diffHrs >= 0;
   const targetPct = dailyTarget.goalHrs > 0
     ? Math.min(100, Math.round((allocatedHrs / dailyTarget.goalHrs) * 100))
     : 0;
 
-  // Watch Plan lanes
+  // Match Watch Lanes to EVERY subject entered in Daily Target + calculate <=1.0h finish/overflow
   const watchPlan = tracker.watchPlan || [];
-  const totalWatchMinToday = watchPlan.reduce((sum, l) => sum + (Number(l.watchMin) || 0), 0);
-  const totalQuizMinToday = watchPlan.reduce((sum, l) => sum + (Number(l.quizMin) || 0), 0);
   const subjectStats = tracker.subjectStats || {};
+
+  const matchedLanes = dailyTarget.rows.map((row, idx) => {
+    const meta = getSubjectLeftMeta(row.subject, watchPlan, subjectStats);
+    return {
+      idx,
+      subject: row.subject,
+      plannedHrs: Number(row.hrs) || 0,
+      effectiveHrs: Number(row.hrs) || 0,
+      overflowReceivedHrs: 0,
+      overflowFrom: [],
+      overflowBanner: null,
+      ...meta
+    };
+  });
+
+  // Auto-calculate overflow across remaining subjects if a subject has <= 1.0h left
+  matchedLanes.forEach((item, idx) => {
+    if (item.leftHrs !== null && item.leftHrs > 0 && item.leftHrs <= 1.0) {
+      const finishHrs = Number(item.leftHrs.toFixed(1));
+      const overflowHrs = Math.max(0, Number((item.plannedHrs - finishHrs).toFixed(2)));
+      // Pick next subject in Daily Target that still has > 1.0h left (fallback: next cyclic row)
+      const receiver = matchedLanes.find((cand, cIdx) => cIdx !== idx && (cand.leftHrs === null || cand.leftHrs > 1.0))
+        || (matchedLanes.length > 1 ? matchedLanes[(idx + 1) % matchedLanes.length] : null);
+
+      if (overflowHrs > 0 && receiver) {
+        item.effectiveHrs = finishHrs;
+        receiver.effectiveHrs = Number((receiver.effectiveHrs + overflowHrs).toFixed(2));
+        receiver.overflowReceivedHrs = Number((receiver.overflowReceivedHrs + overflowHrs).toFixed(2));
+        receiver.overflowFrom.push(item.subject);
+        item.overflowBanner = `Finish ${item.subject} (~${fmtHrs(finishHrs)}h left), then switch remaining ${fmtHrs(overflowHrs)}h to ${receiver.subject}`;
+      } else if (receiver) {
+        item.overflowBanner = `Finish ${item.subject} (~${fmtHrs(finishHrs)}h left) — ready to shift next hours to ${receiver.subject}`;
+      } else {
+        item.overflowBanner = `Finish ${item.subject} (~${fmtHrs(finishHrs)}h left) today!`;
+      }
+    }
+  });
+
+  const totalWatchMinToday = Math.round(matchedLanes.reduce((s, l) => s + l.effectiveHrs * 60, 0));
 
   // Revisions: sort most overdue first, cap to top 3 unless toggled
   const allRevs = [...(tracker.revisions || [])].sort((a, b) => {
@@ -114,35 +226,65 @@ export function renderTabToday(container, ctx) {
   const pendingRevCount = allRevs.filter((r) => r.status !== 'done').length;
   const visibleRevs = showAllRevisions ? allRevs : allRevs.slice(0, 3);
 
-  const mocks = tracker.mocks || [];
+  // Selected Mock Window & Pace Calculator
+  if (!mockSchedule.some((m) => m.id === selectedMockId)) {
+    selectedMockId = mockSchedule[0]?.id || '';
+  }
+  const activeMock = mockSchedule.find((m) => m.id === selectedMockId) || mockSchedule[0];
+  const mockDaysToStart = activeMock ? daysBetween(todayIso, activeMock.startDate) : 0;
+  const mockDaysToEnd = activeMock ? daysBetween(todayIso, activeMock.endDate) : 0;
+  const mockPaceDays = Math.max(1, mockDaysToEnd);
+  const overallMockReqPerDay = (totalLeftHrs / mockPaceDays).toFixed(1);
+
+  // Optional subject-specific pace when selected mock maps to known subjects (e.g. GEN SX, PROSTHO, DM, OP+OMR)
+  let mockSubjectScope = null;
+  if (activeMock && Array.isArray(activeMock.subjects) && activeMock.subjects.length > 0) {
+    let sLeft = 0;
+    let sTotal = 0;
+    let hasAny = false;
+    activeMock.subjects.forEach((sc) => {
+      const m = getSubjectLeftMeta(sc, watchPlan, subjectStats);
+      if (m.leftHrs !== null) { sLeft += m.leftHrs; hasAny = true; }
+      if (m.totalHrs !== null) sTotal += m.totalHrs;
+    });
+    if (hasAny) {
+      mockSubjectScope = {
+        label: activeMock.subjects.join(' + '),
+        leftHrs: Number(sLeft.toFixed(1)),
+        pctLeft: sTotal > 0 ? Math.round((sLeft / sTotal) * 100) : null,
+        reqPerDay: (sLeft / mockPaceDays).toFixed(1)
+      };
+    }
+  }
+
+  // Presets >= 5h (4h preset removed!)
+  const targetPresets = [5, 6, 7, 8];
 
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Today Cockpit</h1>
-        <p class="page-subtitle">${formatShortDate(todayIso)} · Target 14 Mar · Cap 15 Mar</p>
+        <p class="page-subtitle">${formatShortDate(todayIso)} · Floor ${fmtHrs(dynamicTargetHrs)}h/d → 14 Mar</p>
       </div>
       <span class="count-chip ${daysToTarget <= 30 ? 'danger' : 'accent'}">${daysToTarget}d left</span>
     </div>
 
-    <!-- Compact Topper Hero Metrics (No playback-speed math) -->
+    <!-- 1. Hero Metrics -->
     <div class="hero-metrics">
       <div class="metric-box">
         <span class="metric-label">Covered</span>
-        <div class="metric-val text-success">${Number(tracker.watchedHrs).toFixed(1)}<span class="small muted">h</span></div>
-        <div class="metric-note">${watchedPct}% of ${Number(tracker.releasedHrs).toFixed(1)}h</div>
+        <div class="metric-val text-success">${watchedHrs.toFixed(1)}<span class="small muted">h</span></div>
+        <div class="metric-note">${watchedPct}% of ${releasedHrs.toFixed(1)}h</div>
       </div>
       <div class="metric-box">
         <span class="metric-label">Hours Left</span>
-        <div class="metric-val text-accent">${Number(tracker.leftHrs).toFixed(1)}<span class="small muted">h</span></div>
-        <div class="metric-note">Hard cap: ${daysToHardCap}d</div>
+        <div class="metric-val text-accent">${totalLeftHrs.toFixed(1)}<span class="small muted">h</span></div>
+        <div class="metric-note">${overallPctLeft}% left · Cap ${daysToHardCap}d</div>
       </div>
       <div class="metric-box">
-        <span class="metric-label">Forecast</span>
-        <div class="metric-val" style="font-size:15px;padding-top:3px;">${formatShortDate(tracker.forecastFinishDate)}</div>
-        <div class="metric-note ${tracker.forecastFinishDate <= PLANNER_DEFAULTS.firstReadHardCapDate ? 'text-success' : 'text-danger'}">
-          ${tracker.forecastFinishDate <= PLANNER_DEFAULTS.firstReadHardCapDate ? 'On pace' : 'Over cap'}
-        </div>
+        <span class="metric-label">Floor Pace</span>
+        <div class="metric-val" style="font-size:17px;">${fmtHrs(dynamicTargetHrs)}<span class="small muted">h/d</span></div>
+        <div class="metric-note text-accent">to 14 Mar 27</div>
       </div>
     </div>
 
@@ -163,91 +305,47 @@ export function renderTabToday(container, ctx) {
       </div>
     </div>
 
-    <!-- SIMPLE DAILY TARGET & SUBJECT-HOUR ALLOCATOR (localStorage) -->
-    <section class="section">
-      <div class="section-header">
-        <h2 class="section-title">Daily Target</h2>
-        <span class="count-chip ${isOnTarget ? 'success' : 'danger'}" id="dt-status-chip">
-          ${isOnTarget
-            ? (diffHrs > 0 ? `On Target (+${fmtHrs(diffHrs)}h)` : 'On Target')
-            : `Short by ${fmtHrs(Math.abs(diffHrs))} hr`}
-        </span>
-      </div>
-      <div class="card card-tight">
-        <div class="dt-goal-row">
-          <span class="small fw-600 secondary">Goal (hrs/day)</span>
-          <div class="dt-presets">
-            ${[4, 5, 6, 7].map((h) => `
-              <button type="button" class="dt-preset-btn ${Number(dailyTarget.goalHrs) === h ? 'active' : ''}" data-goal-preset="${h}">${h}h</button>
-            `).join('')}
-          </div>
-          <input id="dt-goal-input" type="number" step="0.5" min="0.5" max="16" value="${escapeHtml(dailyTarget.goalHrs)}" class="dt-num-input" aria-label="Daily lecture goal in hours">
-        </div>
-
-        <div class="dt-rows" id="dt-rows">
-          ${dailyTarget.rows.map((row, idx) => `
-            <div class="dt-row">
-              <select data-dt-subj="${idx}" aria-label="Subject ${idx + 1}">
-                ${SUBJECT_CODES.map((s) => `<option value="${s}" ${s === row.subject ? 'selected' : ''}>${s}</option>`).join('')}
-              </select>
-              <input type="number" step="0.5" min="0" max="16" value="${escapeHtml(row.hrs)}" data-dt-hrs="${idx}" class="dt-num-input" aria-label="Hours for ${escapeHtml(row.subject)}">
-              <span class="small muted">h</span>
-              <button type="button" class="reserve-btn dt-rm-btn" data-dt-rm="${idx}" aria-label="Remove row" ${dailyTarget.rows.length <= 1 ? 'disabled' : ''}>✕</button>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="progress-wrap" style="margin-top:9px;">
-          <div class="progress-meta">
-            <span>Planned <strong class="mono">${fmtHrs(allocatedHrs)}h</strong> / <strong class="mono">${fmtHrs(dailyTarget.goalHrs)}h</strong></span>
-            <span class="xsmall ${isOnTarget ? 'text-success' : 'text-danger'} fw-600">
-              ${isOnTarget ? 'Saved locally' : `Add ${fmtHrs(Math.abs(diffHrs))}h`}
-            </span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill ${isOnTarget ? 'success' : ''}" style="width:${targetPct}%"></div>
-          </div>
-        </div>
-
-        <div class="btn-row" style="margin-top:9px;">
-          <button type="button" class="btn btn-sm" id="btn-dt-add">+ Subject</button>
-          <button type="button" class="btn btn-sm btn-ghost" style="margin-left:auto;" id="btn-dt-mirror" title="Optional: queue note to LOG col L">Mirror to LOG</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Today's Watch Plan (exact lanes from DASHBOARD!A6:M12) -->
+    <!-- 2. Watch Lanes — matches EVERY subject in Daily Target (NO OLD/NEW prefixes) -->
     <section class="section">
       <div class="section-header">
         <h2 class="section-title">Watch Lanes</h2>
-        <span class="count-chip info">${fmtHrs(Number((totalWatchMinToday / 60).toFixed(1)))}h · ${totalQuizMinToday}m quiz</span>
+        <span class="count-chip info">${matchedLanes.length} subjects · ${fmtHrs(Number((totalWatchMinToday / 60).toFixed(1)))}h</span>
       </div>
       <div class="lane-list">
-        ${watchPlan.length === 0 ? `<div class="card empty-state">No active lanes loaded. Pull Live in Sync tab.</div>` : watchPlan.map((lane) => {
-          const st = subjectStats[lane.subject];
-          const goatLeftVal = lane.goatLeft !== undefined ? lane.goatLeft : (st ? st.goatLeft : null);
-          const goatLabel = goatLeftVal !== null && (lane.goatTotal > 0 || (st && st.goatTotal > 0))
-            ? `${goatLeftVal} left`
-            : (lane.goatQs || '-');
+        ${matchedLanes.map((item) => {
+          const lane = item.lane;
+          const st = item.st;
+          const goatLabel = st && st.goatTotal > 0 ? `${st.goatLeft} left` : (lane?.goatQs || '-');
+          const effMin = Math.round(item.effectiveHrs * 60);
+          const pctLeftText = item.pctLeft !== null ? `${item.pctLeft}% left` : '—';
+          const leftHrsText = item.leftHrs !== null ? `${fmtHrs(item.leftHrs)}h left` : 'Sync hrs';
+
           return `
-            <article class="lane-row">
+            <article class="lane-row ${item.overflowBanner ? 'lane-finishing' : ''}">
+              ${item.overflowBanner ? `
+                <div class="overflow-banner">🏁 ${escapeHtml(item.overflowBanner)}</div>
+              ` : ''}
               <div class="lane-top">
                 <div class="lane-id-wrap">
-                  <span class="lane-tag ${lane.type === 'new' ? 'new' : 'old'}">${escapeHtml(lane.lane)}</span>
-                  <span class="lane-subject">${escapeHtml(lane.subject)}</span>
+                  <span class="lane-subject">${escapeHtml(item.subject)}</span>
+                  ${item.overflowReceivedHrs > 0 ? `<span class="tag-pill late">+${fmtHrs(item.overflowReceivedHrs)}h from ${escapeHtml(item.overflowFrom.join(', '))}</span>` : ''}
                 </div>
-                <span class="lane-min">${escapeHtml(lane.watchMin)} min</span>
+                <span class="lane-min">${effMin} min (${fmtHrs(item.effectiveHrs)}h)</span>
               </div>
               <div class="lane-range">
-                FROM <span>${escapeHtml(lane.from)}</span><br>
-                TO &nbsp;&nbsp;<span>${escapeHtml(lane.to)}</span>
+                ${lane ? `
+                  FROM <span>${escapeHtml(stripOldPrefix(lane.from))}</span><br>
+                  TO &nbsp;&nbsp;<span>${escapeHtml(stripOldPrefix(lane.to))}</span>
+                ` : `
+                  <span class="muted">Active lecture timestamps sync from DASHBOARD when assigned.</span>
+                `}
               </div>
               <div class="lane-stats">
-                <span>Quiz <strong>${escapeHtml(lane.quizMin)}m</strong></span>
-                <span>WB <strong>${escapeHtml(lane.wbPages)}</strong></span>
+                <span>Remaining <strong>${escapeHtml(leftHrsText)}</strong></span>
+                <span>Pct Left <strong>${escapeHtml(pctLeftText)}</strong></span>
+                ${lane ? `<span>Quiz <strong>${escapeHtml(lane.quizMin)}m</strong></span>` : ''}
+                ${lane ? `<span>WB <strong>${escapeHtml(lane.wbPages)}</strong></span>` : ''}
                 <span>GOAT <strong>${escapeHtml(goatLabel)}</strong></span>
-                <span>Mock <strong>${escapeHtml(lane.mockStatus)}</strong></span>
-                <span>Left <strong>${escapeHtml(lane.leftHrs)}h (${escapeHtml(lane.pct)}%)</strong></span>
               </div>
             </article>
           `;
@@ -255,7 +353,7 @@ export function renderTabToday(container, ctx) {
       </div>
     </section>
 
-    <!-- Revisions Due (Top 3 most overdue + Show all toggle) -->
+    <!-- 3. Revisions Due (Top 3 most overdue + Show all toggle) -->
     <section class="section">
       <div class="section-header">
         <h2 class="section-title">Revisions Due</h2>
@@ -293,37 +391,151 @@ export function renderTabToday(container, ctx) {
       ` : ''}
     </section>
 
-    <!-- Mock Countdown -->
+    <!-- 4. Editable Mock Window & Pace Calculator -->
     <section class="section">
       <div class="section-header">
-        <h2 class="section-title">Mock Countdown</h2>
-        <span class="count-chip">6d window</span>
+        <h2 class="section-title">Mock Window</h2>
+        <span class="count-chip ${mockDaysToEnd <= 3 ? 'danger' : mockDaysToStart <= 0 ? 'accent' : 'info'}">
+          ${activeMock ? (mockDaysToEnd < 0 ? 'Closed' : `${mockDaysToEnd}d to end`) : '—'}
+        </span>
       </div>
-      <div class="lane-list">
-        ${mocks.length === 0 ? `<div class="card empty-state">No upcoming mocks in Dashboard.</div>` : mocks.map((m) => {
-          const dOpen = daysBetween(todayIso, m.openDate);
-          const dClose = daysBetween(todayIso, m.closeDate);
-          const isOpen = dOpen <= 0 && dClose >= 0;
-          return `
-            <div class="mock-row">
-              <div>
-                <div class="mock-name">${escapeHtml(m.name)}</div>
-                <div class="mock-sub">${m.totalQs || 100} Qs · Window: ${formatShortDate(m.openDate)} – ${formatShortDate(m.closeDate)}</div>
-              </div>
-              <div class="mock-right">
-                <span class="tag-pill ${isOpen ? (dClose <= 2 ? 'overdue' : 'due') : ''}">${isOpen ? `OPEN · ${dClose}d left` : dOpen > 0 ? `Opens in ${dOpen}d` : 'Closed'}</span>
-              </div>
-              <div class="mock-window">
-                <span>Hrs left: <strong>${escapeHtml(m.leftHrs ?? '—')}h</strong></span>
-                <span>Hrs/day needed: <strong>${escapeHtml(m.leftHrsNeeded ?? '—')} h/d</strong></span>
-              </div>
+      <div class="card card-tight">
+        ${activeMock ? `
+          <div class="field" style="margin-bottom:8px;">
+            <label for="mock-window-select">Upcoming Test (NEET MDS 2027 Schedule)</label>
+            <select id="mock-window-select">
+              ${mockSchedule.map((m) => `
+                <option value="${escapeHtml(m.id)}" ${m.id === activeMock.id ? 'selected' : ''}>${escapeHtml(m.name)} (${formatShortDate(m.startDate)})</option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:10px;">
+            <div class="field">
+              <label for="mock-start-input">Start Date</label>
+              <input id="mock-start-input" type="date" value="${escapeHtml(activeMock.startDate)}">
             </div>
-          `;
-        }).join('')}
+            <div class="field">
+              <label for="mock-end-input">End Date (default +3d)</label>
+              <input id="mock-end-input" type="date" value="${escapeHtml(activeMock.endDate)}">
+            </div>
+          </div>
+
+          <div class="mock-pace-grid">
+            <div class="intel-cell">
+              <span class="intel-lbl">Days Left</span>
+              <strong class="mono ${mockDaysToEnd <= 3 ? 'text-danger' : 'text-info'}">${Math.max(0, mockDaysToEnd)}d</strong>
+            </div>
+            <div class="intel-cell">
+              <span class="intel-lbl">Req. Hrs / Day</span>
+              <strong class="mono text-accent">${overallMockReqPerDay} h/d</strong>
+            </div>
+            <div class="intel-cell">
+              <span class="intel-lbl">Lectures Left</span>
+              <strong class="mono">${overallPctLeft}%</strong>
+            </div>
+          </div>
+
+          ${mockSubjectScope ? `
+            <div class="mock-subj-note">
+              <span><strong>${escapeHtml(mockSubjectScope.label)}:</strong> ${mockSubjectScope.leftHrs}h left${mockSubjectScope.pctLeft !== null ? ` (${mockSubjectScope.pctLeft}%)` : ''}</span>
+              <strong class="mono text-accent">${mockSubjectScope.reqPerDay} h/d</strong>
+            </div>
+          ` : ''}
+
+          <div class="btn-row" style="margin-top:9px;">
+            <button type="button" class="btn btn-sm btn-ghost" id="btn-mock-add-toggle">${showAddMockForm ? 'Cancel' : '+ Add Test'}</button>
+            <button type="button" class="btn btn-sm btn-ghost" style="margin-left:auto;" id="btn-mock-reset">Reset Schedule</button>
+          </div>
+
+          ${showAddMockForm ? `
+            <div class="divider"></div>
+            <form id="add-mock-form" class="form-grid">
+              <div class="field form-full">
+                <label for="new-mock-name">Test Name</label>
+                <input id="new-mock-name" type="text" placeholder="e.g. GT#10 (Full Paper)" required>
+              </div>
+              <div class="field">
+                <label for="new-mock-start">Start Date</label>
+                <input id="new-mock-start" type="date" value="${addDaysISO(todayIso, 14)}" required>
+              </div>
+              <div class="field">
+                <label for="new-mock-subj">Subject (optional)</label>
+                <select id="new-mock-subj">
+                  <option value="">Full Paper / Mixed</option>
+                  ${SUBJECT_CODES.map((s) => `<option value="${s}">${s}</option>`).join('')}
+                </select>
+              </div>
+              <div class="form-full">
+                <button type="submit" class="btn btn-sm btn-primary btn-block">Save to Schedule (+3d window)</button>
+              </div>
+            </form>
+          ` : ''}
+        ` : ''}
       </div>
     </section>
 
-    <!-- Compact Quick Log -->
+    <!-- 5. DAILY TARGET & SUBJECT-HOUR ALLOCATOR (Moved to bottom above Quick Log; NO 4h preset!) -->
+    <section class="section">
+      <div class="section-header">
+        <h2 class="section-title">Daily Target</h2>
+        <span class="count-chip ${isOnTarget ? 'success' : 'danger'}" id="dt-status-chip">
+          ${isOnTarget
+            ? (diffHrs > 0 ? `On Target (+${fmtHrs(diffHrs)}h)` : 'On Target')
+            : `Short by ${fmtHrs(Math.abs(diffHrs))} hr`}
+        </span>
+      </div>
+      <div class="card card-tight">
+        <div class="dt-goal-row">
+          <span class="small fw-600 secondary">Goal ≥ ${fmtHrs(dynamicTargetHrs)}h</span>
+          <div class="dt-presets">
+            ${targetPresets.map((h) => {
+              const belowFloor = h < dynamicTargetHrs;
+              return `
+                <button type="button" class="dt-preset-btn ${Number(dailyTarget.goalHrs) === h ? 'active' : ''} ${belowFloor ? 'locked' : ''}" data-goal-preset="${h}" title="${belowFloor ? `Locked below deadline pace (${fmtHrs(dynamicTargetHrs)}h/d)` : `Set goal to ${h}h`}">
+                  ${belowFloor ? '🔒' : ''}${h}h
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <input id="dt-goal-input" type="number" step="0.5" min="${dynamicTargetHrs}" max="16" value="${escapeHtml(dailyTarget.goalHrs)}" class="dt-num-input" aria-label="Daily lecture goal in hours">
+        </div>
+
+        ${floorLockMsg ? `<div class="floor-lock-note">🔒 ${escapeHtml(floorLockMsg)}</div>` : ''}
+
+        <div class="dt-rows" id="dt-rows">
+          ${dailyTarget.rows.map((row, idx) => `
+            <div class="dt-row">
+              <select data-dt-subj="${idx}" aria-label="Subject ${idx + 1}">
+                ${SUBJECT_CODES.map((s) => `<option value="${s}" ${s === row.subject ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+              <input type="number" step="0.5" min="0" max="16" value="${escapeHtml(row.hrs)}" data-dt-hrs="${idx}" class="dt-num-input" aria-label="Hours for ${escapeHtml(row.subject)}">
+              <span class="small muted">h</span>
+              <button type="button" class="reserve-btn dt-rm-btn" data-dt-rm="${idx}" aria-label="Remove row" ${dailyTarget.rows.length <= 1 ? 'disabled' : ''}>✕</button>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="progress-wrap" style="margin-top:9px;">
+          <div class="progress-meta">
+            <span>Planned <strong class="mono">${fmtHrs(allocatedHrs)}h</strong> / <strong class="mono">${fmtHrs(dailyTarget.goalHrs)}h</strong></span>
+            <span class="xsmall ${isOnTarget ? 'text-success' : 'text-danger'} fw-600">
+              ${isOnTarget ? 'Saved locally' : `Add ${fmtHrs(Math.abs(diffHrs))}h`}
+            </span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${isOnTarget ? 'success' : ''}" style="width:${targetPct}%"></div>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:9px;">
+          <button type="button" class="btn btn-sm" id="btn-dt-add">+ Subject</button>
+          <button type="button" class="btn btn-sm btn-ghost" style="margin-left:auto;" id="btn-dt-mirror" title="Optional: queue note to LOG col L">Mirror to LOG</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Compact Quick Log -->
     <section class="section">
       <div class="section-header">
         <h2 class="section-title">Quick Log</h2>
@@ -340,7 +552,7 @@ export function renderTabToday(container, ctx) {
             <div class="field">
               <label for="log-subject">Subject</label>
               <select id="log-subject" required>
-                ${SUBJECT_CODES.map((s) => `<option value="${s}" ${s === 'ORTHO' ? 'selected' : ''}>${s}</option>`).join('')}
+                ${SUBJECT_CODES.map((s) => `<option value="${s}" ${s === (dailyTarget.rows[0]?.subject || 'ORTHO') ? 'selected' : ''}>${s}</option>`).join('')}
               </select>
             </div>
             <div class="field">
@@ -367,7 +579,7 @@ export function renderTabToday(container, ctx) {
           <form id="quick-mock-form" class="form-grid">
             <div class="field form-full">
               <label for="omr-mock-name">Mock Test Name</label>
-              <input id="omr-mock-name" type="text" value="Subject Test 05 — ORTHO" required>
+              <input id="omr-mock-name" type="text" value="${escapeHtml(activeMock?.name || 'Mock Test')}" required>
             </div>
             <div class="field">
               <label for="omr-correct">Correct (+4)</label>
@@ -399,68 +611,6 @@ export function renderTabToday(container, ctx) {
     </section>
   `;
 
-  /* ---- Daily Target bindings (persisted in localStorage) ---- */
-  const refreshTarget = () => {
-    saveDailyTarget(dailyTarget);
-    renderTabToday(container, ctx);
-  };
-
-  container.querySelectorAll('[data-goal-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      dailyTarget.goalHrs = Number(btn.dataset.goalPreset);
-      refreshTarget();
-    });
-  });
-
-  const goalInput = container.querySelector('#dt-goal-input');
-  goalInput.addEventListener('change', () => {
-    const val = parseFloat(goalInput.value);
-    if (Number.isFinite(val) && val > 0) {
-      dailyTarget.goalHrs = Math.min(16, Math.max(0.5, val));
-      refreshTarget();
-    }
-  });
-
-  container.querySelectorAll('[data-dt-subj]').forEach((sel) => {
-    sel.addEventListener('change', () => {
-      dailyTarget.rows[Number(sel.dataset.dtSubj)].subject = sel.value;
-      saveDailyTarget(dailyTarget);
-    });
-  });
-
-  container.querySelectorAll('[data-dt-hrs]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const idx = Number(inp.dataset.dtHrs);
-      dailyTarget.rows[idx].hrs = Math.max(0, parseFloat(inp.value) || 0);
-      refreshTarget();
-    });
-  });
-
-  container.querySelectorAll('[data-dt-rm]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (dailyTarget.rows.length <= 1) return;
-      dailyTarget.rows.splice(Number(btn.dataset.dtRm), 1);
-      refreshTarget();
-    });
-  });
-
-  container.querySelector('#btn-dt-add').addEventListener('click', () => {
-    const used = new Set(dailyTarget.rows.map((r) => r.subject));
-    const nextSubj = SUBJECT_CODES.find((s) => !used.has(s)) || 'ORTHO';
-    dailyTarget.rows.push({ subject: nextSubj, hrs: 1.0 });
-    refreshTarget();
-  });
-
-  container.querySelector('#btn-dt-mirror').addEventListener('click', () => {
-    const summaryText = dailyTarget.rows.map((r) => `${r.subject}:${fmtHrs(r.hrs)}h`).join(', ');
-    onMirrorDailyTarget({
-      date: todayIso,
-      goalHrs: dailyTarget.goalHrs,
-      allocatedHrs,
-      summaryText
-    });
-  });
-
   /* ---- Revisions bindings ---- */
   container.querySelectorAll('[data-rev-done]').forEach((btn) => {
     btn.addEventListener('click', () => onMarkRevisionDone(btn.dataset.revDone));
@@ -473,6 +623,147 @@ export function renderTabToday(container, ctx) {
       renderTabToday(container, ctx);
     });
   }
+
+  /* ---- Mock Window bindings (persisted in localStorage) ---- */
+  const mockSel = container.querySelector('#mock-window-select');
+  if (mockSel) {
+    mockSel.addEventListener('change', () => {
+      selectedMockId = mockSel.value;
+      saveSelectedMockId(selectedMockId);
+      renderTabToday(container, ctx);
+    });
+  }
+
+  const mockStartInp = container.querySelector('#mock-start-input');
+  const mockEndInp = container.querySelector('#mock-end-input');
+  if (mockStartInp && activeMock) {
+    mockStartInp.addEventListener('change', () => {
+      if (!mockStartInp.value) return;
+      activeMock.startDate = mockStartInp.value;
+      activeMock.endDate = addDaysISO(mockStartInp.value, 3); // auto +3d default
+      saveMockSchedule(mockSchedule);
+      renderTabToday(container, ctx);
+    });
+  }
+  if (mockEndInp && activeMock) {
+    mockEndInp.addEventListener('change', () => {
+      if (!mockEndInp.value) return;
+      activeMock.endDate = mockEndInp.value < activeMock.startDate ? activeMock.startDate : mockEndInp.value;
+      saveMockSchedule(mockSchedule);
+      renderTabToday(container, ctx);
+    });
+  }
+
+  const addToggle = container.querySelector('#btn-mock-add-toggle');
+  if (addToggle) {
+    addToggle.addEventListener('click', () => {
+      showAddMockForm = !showAddMockForm;
+      renderTabToday(container, ctx);
+    });
+  }
+
+  const resetMockBtn = container.querySelector('#btn-mock-reset');
+  if (resetMockBtn) {
+    resetMockBtn.addEventListener('click', () => {
+      mockSchedule = structuredClone(MOCK_SCHEDULE_SEED);
+      selectedMockId = mockSchedule[0].id;
+      saveMockSchedule(mockSchedule);
+      saveSelectedMockId(selectedMockId);
+      if (onToast) onToast('Mock schedule reset to NEET MDS 2027 defaults.', 'info');
+      renderTabToday(container, ctx);
+    });
+  }
+
+  const addMockForm = container.querySelector('#add-mock-form');
+  if (addMockForm) {
+    addMockForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = container.querySelector('#new-mock-name').value.trim();
+      const startDate = container.querySelector('#new-mock-start').value;
+      const subj = container.querySelector('#new-mock-subj').value;
+      if (!name || !startDate) return;
+      const id = `CUSTOM_${Date.now()}`;
+      mockSchedule.push({
+        id,
+        name,
+        subjects: subj ? [subj] : [],
+        startDate,
+        endDate: addDaysISO(startDate, 3),
+        type: subj ? 'NM' : 'GT'
+      });
+      selectedMockId = id;
+      saveMockSchedule(mockSchedule);
+      saveSelectedMockId(id);
+      showAddMockForm = false;
+      if (onToast) onToast(`Added "${name}" (+3d window).`, 'success');
+      renderTabToday(container, ctx);
+    });
+  }
+
+  /* ---- Daily Target bindings (with floor lock) ---- */
+  const applyGoal = (attempted) => {
+    const val = parseFloat(attempted);
+    if (!Number.isFinite(val)) return;
+    if (val < dynamicTargetHrs) {
+      dailyTarget.goalHrs = dynamicTargetHrs;
+      floorLockMsg = `Floor locked at ${fmtHrs(dynamicTargetHrs)}h/day (deadline pace to 14 Mar 27). Cannot lower below floor.`;
+    } else {
+      dailyTarget.goalHrs = Math.min(16, val);
+      floorLockMsg = '';
+    }
+    saveDailyTarget(dailyTarget);
+    renderTabToday(container, ctx);
+  };
+
+  container.querySelectorAll('[data-goal-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => applyGoal(btn.dataset.goalPreset));
+  });
+
+  const goalInput = container.querySelector('#dt-goal-input');
+  goalInput.addEventListener('change', () => applyGoal(goalInput.value));
+
+  container.querySelectorAll('[data-dt-subj]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      dailyTarget.rows[Number(sel.dataset.dtSubj)].subject = sel.value;
+      saveDailyTarget(dailyTarget);
+      renderTabToday(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-dt-hrs]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      dailyTarget.rows[Number(inp.dataset.dtHrs)].hrs = Math.max(0, parseFloat(inp.value) || 0);
+      saveDailyTarget(dailyTarget);
+      renderTabToday(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-dt-rm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (dailyTarget.rows.length <= 1) return;
+      dailyTarget.rows.splice(Number(btn.dataset.dtRm), 1);
+      saveDailyTarget(dailyTarget);
+      renderTabToday(container, ctx);
+    });
+  });
+
+  container.querySelector('#btn-dt-add').addEventListener('click', () => {
+    const used = new Set(dailyTarget.rows.map((r) => r.subject));
+    const nextSubj = SUBJECT_CODES.find((s) => !used.has(s)) || 'ORTHO';
+    dailyTarget.rows.push({ subject: nextSubj, hrs: 1.0 });
+    saveDailyTarget(dailyTarget);
+    renderTabToday(container, ctx);
+  });
+
+  container.querySelector('#btn-dt-mirror').addEventListener('click', () => {
+    const summaryText = dailyTarget.rows.map((r) => `${r.subject}:${fmtHrs(r.hrs)}h`).join(', ');
+    onMirrorDailyTarget({
+      date: todayIso,
+      goalHrs: dailyTarget.goalHrs,
+      allocatedHrs,
+      summaryText
+    });
+  });
 
   /* ---- Quick Log bindings ---- */
   container.querySelectorAll('[data-log-mode]').forEach((btn) => {
