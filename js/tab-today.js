@@ -110,12 +110,23 @@ function stripOldPrefix(text) {
   return String(text || '').replace(/^\s*(OLD|NEW)\s*\d+\s*[:\-–·]?\s*/i, '').trim();
 }
 
-function getSubjectLeftMeta(subj, watchPlan, subjectStats) {
-  const lane = (watchPlan || []).find((l) => String(l.subject || '').toUpperCase() === String(subj || '').toUpperCase()) || null;
-  const st = (subjectStats || {})[subj] || null;
+function findByCodeCI(map, code) {
+  if (!map || !code) return null;
+  if (map[code]) return map[code];
+  const target = String(code).trim().toUpperCase();
+  for (const k of Object.keys(map)) {
+    if (String(k).trim().toUpperCase() === target) return map[k];
+  }
+  return null;
+}
+
+function getSubjectLeftMeta(subj, watchPlan, subjectStats, pyqSummary) {
+  const lane = (watchPlan || []).find((l) => String(l.subject || '').trim().toUpperCase() === String(subj || '').trim().toUpperCase()) || null;
+  const st = findByCodeCI(subjectStats, subj);
+  const ps = findByCodeCI(pyqSummary, subj);
 
   let leftHrs = null;
-  if (st && Number.isFinite(Number(st.leftHrs)) && (Number(st.lectureHrs) > 0 || Number(st.leftHrs) > 0)) {
+  if (st && Number.isFinite(Number(st.leftHrs))) {
     leftHrs = Number(st.leftHrs);
   } else if (lane && Number.isFinite(Number(lane.leftHrs)) && Number(lane.leftHrs) > 0) {
     leftHrs = Number(lane.leftHrs);
@@ -126,12 +137,15 @@ function getSubjectLeftMeta(subj, watchPlan, subjectStats) {
   let totalHrs = st && Number(st.lectureHrs) > 0 ? Number(st.lectureHrs) : null;
   let pctLeft = null;
   if (totalHrs && leftHrs !== null) {
-    pctLeft = Math.round((leftHrs / totalHrs) * 100);
+    pctLeft = Math.max(0, Math.min(100, Math.round((leftHrs / totalHrs) * 100)));
+  } else if (st && st.lectureHrs === 0 && st.leftHrs === 0) {
+    pctLeft = 0;
   } else if (lane && Number.isFinite(Number(lane.pct))) {
     pctLeft = Math.max(0, Math.min(100, 100 - Number(lane.pct)));
   }
 
-  return { lane, st, leftHrs, totalHrs, pctLeft };
+  const pyqPct = ps ? (ps.coveragePct || '0.0%') : null;
+  return { lane, st, ps, leftHrs, totalHrs, pctLeft, pyqPct };
 }
 
 let activeLogMode = 'session'; // 'session' | 'mock'
@@ -141,6 +155,7 @@ let dailyTarget = loadDailyTarget();
 let mockSchedule = loadMockSchedule();
 let selectedMockId = loadSelectedMockId(mockSchedule);
 let showAddMockForm = false;
+let allSubjectsExpanded = false;
 
 export function renderTabToday(container, ctx) {
   const { state, onMarkRevisionDone, onQuickLogSession, onQuickLogMock, onMirrorDailyTarget, onToast } = ctx;
@@ -175,9 +190,10 @@ export function renderTabToday(container, ctx) {
   // Match Watch Lanes to EVERY subject entered in Daily Target + calculate <=1.0h finish/overflow
   const watchPlan = tracker.watchPlan || [];
   const subjectStats = tracker.subjectStats || {};
+  const pyqSummary = state.data.pyqSummary || {};
 
   const matchedLanes = dailyTarget.rows.map((row, idx) => {
-    const meta = getSubjectLeftMeta(row.subject, watchPlan, subjectStats);
+    const meta = getSubjectLeftMeta(row.subject, watchPlan, subjectStats, pyqSummary);
     return {
       idx,
       subject: row.subject,
@@ -243,7 +259,7 @@ export function renderTabToday(container, ctx) {
     let sTotal = 0;
     let hasAny = false;
     activeMock.subjects.forEach((sc) => {
-      const m = getSubjectLeftMeta(sc, watchPlan, subjectStats);
+      const m = getSubjectLeftMeta(sc, watchPlan, subjectStats, pyqSummary);
       if (m.leftHrs !== null) { sLeft += m.leftHrs; hasAny = true; }
       if (m.totalHrs !== null) sTotal += m.totalHrs;
     });
@@ -317,8 +333,8 @@ export function renderTabToday(container, ctx) {
           const st = item.st;
           const goatLabel = st && st.goatTotal > 0 ? `${st.goatLeft} left` : (lane?.goatQs || '-');
           const effMin = Math.round(item.effectiveHrs * 60);
-          const pctLeftText = item.pctLeft !== null ? `${item.pctLeft}% left` : '—';
-          const leftHrsText = item.leftHrs !== null ? `${fmtHrs(item.leftHrs)}h left` : 'Sync hrs';
+          const pctLeftText = item.pctLeft !== null ? `${item.pctLeft}% left` : 'Pending';
+          const leftHrsText = item.leftHrs !== null ? `${fmtHrs(item.leftHrs)}h left` : 'Pending sync';
 
           return `
             <article class="lane-row ${item.overflowBanner ? 'lane-finishing' : ''}">
@@ -328,6 +344,7 @@ export function renderTabToday(container, ctx) {
               <div class="lane-top">
                 <div class="lane-id-wrap">
                   <span class="lane-subject">${escapeHtml(item.subject)}</span>
+                  ${!lane ? `<span class="tag-pill lane-no-active">No active lane in Sheet</span>` : ''}
                   ${item.overflowReceivedHrs > 0 ? `<span class="tag-pill late">+${fmtHrs(item.overflowReceivedHrs)}h from ${escapeHtml(item.overflowFrom.join(', '))}</span>` : ''}
                 </div>
                 <span class="lane-min">${effMin} min (${fmtHrs(item.effectiveHrs)}h)</span>
@@ -337,12 +354,13 @@ export function renderTabToday(container, ctx) {
                   FROM <span>${escapeHtml(stripOldPrefix(lane.from))}</span><br>
                   TO &nbsp;&nbsp;<span>${escapeHtml(stripOldPrefix(lane.to))}</span>
                 ` : `
-                  <span class="muted">Active lecture timestamps sync from DASHBOARD when assigned.</span>
+                  <span class="muted">Pulls remaining hours from SUBJECTS${item.pyqPct !== null ? ' & PYQ %' : ''} (no active DASHBOARD lane).</span>
                 `}
               </div>
               <div class="lane-stats">
                 <span>Remaining <strong>${escapeHtml(leftHrsText)}</strong></span>
                 <span>Pct Left <strong>${escapeHtml(pctLeftText)}</strong></span>
+                ${item.pyqPct !== null ? `<span>PYQ <strong>${escapeHtml(item.pyqPct)}</strong></span>` : ''}
                 ${lane ? `<span>Quiz <strong>${escapeHtml(lane.quizMin)}m</strong></span>` : ''}
                 ${lane ? `<span>WB <strong>${escapeHtml(lane.wbPages)}</strong></span>` : ''}
                 <span>GOAT <strong>${escapeHtml(goatLabel)}</strong></span>
@@ -351,6 +369,48 @@ export function renderTabToday(container, ctx) {
           `;
         }).join('')}
       </div>
+    </section>
+
+    <!-- 2b. Collapsible All Subjects Matrix (18 subjects: Covered, Left, % Left, PYQ %) -->
+    <section class="section">
+      <details class="card card-tight" id="today-all-subjects-details" ${allSubjectsExpanded ? 'open' : ''}>
+        <summary class="collapse-summary">
+          <span>All Subjects (${SUBJECT_CODES.length})</span>
+          <span class="count-chip info">${watchedPct}% done</span>
+        </summary>
+        <div class="subj-matrix-wrap">
+          <table class="subj-matrix-table">
+            <thead>
+              <tr>
+                <th>Subj</th>
+                <th class="num">Cov h</th>
+                <th class="num">Left h</th>
+                <th class="num">% Left</th>
+                <th class="num">PYQ %</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${SUBJECT_CODES.map((code) => {
+                const m = getSubjectLeftMeta(code, watchPlan, subjectStats, pyqSummary);
+                const covH = m.st ? Number(m.st.watchedHrs).toFixed(1) : '—';
+                const leftH = m.leftHrs !== null ? Number(m.leftHrs).toFixed(1) : '—';
+                const pLeft = m.pctLeft !== null ? `${m.pctLeft}%` : '—';
+                const pyqP = m.pyqPct !== null ? m.pyqPct : '—';
+                const isInTarget = dailyTarget.rows.some((r) => r.subject === code);
+                return `
+                  <tr class="${isInTarget ? 'active-row' : ''}">
+                    <td><strong>${escapeHtml(code)}</strong></td>
+                    <td class="num mono">${covH}</td>
+                    <td class="num mono">${leftH}</td>
+                    <td class="num mono">${pLeft}</td>
+                    <td class="num mono ${m.ps && m.ps.covered > 0 ? 'text-success' : 'muted'}">${escapeHtml(pyqP)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </section>
 
     <!-- 3. Revisions Due (Top 3 most overdue + Show all toggle) -->
@@ -610,6 +670,14 @@ export function renderTabToday(container, ctx) {
       </div>
     </section>
   `;
+
+  /* ---- All Subjects matrix toggle ---- */
+  const allSubjDetails = container.querySelector('#today-all-subjects-details');
+  if (allSubjDetails) {
+    allSubjDetails.addEventListener('toggle', () => {
+      allSubjectsExpanded = allSubjDetails.open;
+    });
+  }
 
   /* ---- Revisions bindings ---- */
   container.querySelectorAll('[data-rev-done]').forEach((btn) => {

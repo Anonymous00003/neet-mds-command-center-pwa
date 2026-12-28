@@ -16,15 +16,24 @@ export const INITIAL_SEED_DATA = {
     forecastFinishDate: '2027-04-25',
     currentMockAvgPct: 63.8,
     subjectStats: {
-      'CONS': { subject: 'CONS', lectureHrs: 21.7, watchedHrs: 13.5, leftHrs: 8.2, donePct: '62%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'PHARMA': { subject: 'PHARMA', lectureHrs: 51.0, watchedHrs: 7.6, leftHrs: 43.4, donePct: '15%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'ORTHO': { subject: 'ORTHO', lectureHrs: 18.0, watchedHrs: 17.2, leftHrs: 0.8, donePct: '96%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'GEN SX': { subject: 'GEN SX', lectureHrs: 24.3, watchedHrs: 4.2, leftHrs: 20.1, donePct: '17%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'PROSTHO': { subject: 'PROSTHO', lectureHrs: 30.0, watchedHrs: 0.0, leftHrs: 30.0, donePct: '0%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'DM': { subject: 'DM', lectureHrs: 19.5, watchedHrs: 0.0, leftHrs: 19.5, donePct: '0%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'OP': { subject: 'OP', lectureHrs: 33.8, watchedHrs: 0.0, leftHrs: 33.8, donePct: '0%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'OMR': { subject: 'OMR', lectureHrs: 16.0, watchedHrs: 0.0, leftHrs: 16.0, donePct: '0%', goatTotal: 0, goatDone: 0, goatLeft: 0 },
-      'DADH': { subject: 'DADH', lectureHrs: 22.3, watchedHrs: 0.0, leftHrs: 22.3, donePct: '0%', goatTotal: 0, goatDone: 0, goatLeft: 0 }
+      'OP':      { subject: 'OP',      lectureHrs: 33.8, watchedHrs: 0.0,  leftHrs: 33.8, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'P+M':     { subject: 'P+M',     lectureHrs: 40.4, watchedHrs: 0.0,  leftHrs: 40.4, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'GEN SX':  { subject: 'GEN SX',  lectureHrs: 24.3, watchedHrs: 4.2,  leftHrs: 20.1, donePct: '17%', goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'DADH':    { subject: 'DADH',    lectureHrs: 22.3, watchedHrs: 0.0,  leftHrs: 22.3, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'CONS':    { subject: 'CONS',    lectureHrs: 21.7, watchedHrs: 13.5, leftHrs: 8.2,  donePct: '62%', goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PROSTHO': { subject: 'PROSTHO', lectureHrs: 21.2, watchedHrs: 0.0,  leftHrs: 21.2, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PERIO':   { subject: 'PERIO',   lectureHrs: 20.0, watchedHrs: 0.0,  leftHrs: 20.0, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PEDO':    { subject: 'PEDO',    lectureHrs: 20.9, watchedHrs: 0.0,  leftHrs: 20.9, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'OS':      { subject: 'OS',      lectureHrs: 0.0,  watchedHrs: 0.0,  leftHrs: 0.0,  donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PHD':     { subject: 'PHD',     lectureHrs: 27.7, watchedHrs: 0.0,  leftHrs: 27.7, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'BIOCHEM': { subject: 'BIOCHEM', lectureHrs: 29.0, watchedHrs: 0.0,  leftHrs: 29.0, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PATHO':   { subject: 'PATHO',   lectureHrs: 0.0,  watchedHrs: 0.0,  leftHrs: 0.0,  donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'MICRO':   { subject: 'MICRO',   lectureHrs: 2.1,  watchedHrs: 0.0,  leftHrs: 2.1,  donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'ANAT':    { subject: 'ANAT',    lectureHrs: 30.6, watchedHrs: 0.0,  leftHrs: 30.6, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'PHARMA':  { subject: 'PHARMA',  lectureHrs: 51.1, watchedHrs: 7.7,  leftHrs: 43.4, donePct: '15%', goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'DM':      { subject: 'DM',      lectureHrs: 37.7, watchedHrs: 0.0,  leftHrs: 37.7, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'OMR':     { subject: 'OMR',     lectureHrs: 32.2, watchedHrs: 0.0,  leftHrs: 32.2, donePct: '0%',  goatTotal: 0,   goatDone: 0, goatLeft: 0 },
+      'ORTHO':   { subject: 'ORTHO',   lectureHrs: 9.8,  watchedHrs: 6.6,  leftHrs: 3.2,  donePct: '68%', goatTotal: 529, goatDone: 0, goatLeft: 529 }
     },
     watchPlan: [
       {
@@ -50,18 +59,6 @@ export const INITIAL_SEED_DATA = {
         mockStatus: 'No mock set',
         leftHrs: 43.4,
         pct: 15
-      },
-      {
-        subject: 'ORTHO',
-        watchMin: 48,
-        from: 'Growth & Dev L06 @ 12:00',
-        to: 'Growth & Dev L06 @ 1h 00m',
-        quizMin: 15,
-        wbPages: '42–45',
-        goatQs: '35',
-        mockStatus: 'Done',
-        leftHrs: 0.8,
-        pct: 96
       }
     ],
     revisions: [
@@ -779,8 +776,23 @@ export const INITIAL_SEED_DATA = {
   ],
 
   pyqSummary: {
-    ORTHO: { subject: 'ORTHO', total: 302, covered: 35, notYet: 267, coveragePct: '11.6%', aiGuess: 302, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 14, era2017Covered: 5, pendingPlaceholders: 19 },
-    CONS: { subject: 'CONS', total: 118, covered: 3, notYet: 115, coveragePct: '2.5%', aiGuess: 118, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 8, era2017Covered: 1, pendingPlaceholders: 4 },
-    OP: { subject: 'OP', total: 142, covered: 0, notYet: 142, coveragePct: '0.0%', aiGuess: 142, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 10, era2017Covered: 0, pendingPlaceholders: 0 }
+    'OP':      { subject: 'OP',      total: 142, covered: 0,  notYet: 142, coveragePct: '0.0%',  aiGuess: 142, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'P+M':     { subject: 'P+M',     total: 166, covered: 0,  notYet: 166, coveragePct: '0.0%',  aiGuess: 160, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'GEN SX':  { subject: 'GEN SX',  total: 76,  covered: 0,  notYet: 76,  coveragePct: '0.0%',  aiGuess: 75,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'DADH':    { subject: 'DADH',    total: 62,  covered: 0,  notYet: 62,  coveragePct: '0.0%',  aiGuess: 61,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'CONS':    { subject: 'CONS',    total: 118, covered: 3,  notYet: 115, coveragePct: '2.5%',  aiGuess: 118, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 8,  era2017Covered: 1, pendingPlaceholders: 4 },
+    'PROSTHO': { subject: 'PROSTHO', total: 87,  covered: 0,  notYet: 87,  coveragePct: '0.0%',  aiGuess: 86,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'PERIO':   { subject: 'PERIO',   total: 80,  covered: 0,  notYet: 80,  coveragePct: '0.0%',  aiGuess: 80,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'PEDO':    { subject: 'PEDO',    total: 43,  covered: 0,  notYet: 43,  coveragePct: '0.0%',  aiGuess: 42,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'OS':      { subject: 'OS',      total: 61,  covered: 0,  notYet: 61,  coveragePct: '0.0%',  aiGuess: 60,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'PHD':     { subject: 'PHD',     total: 103, covered: 0,  notYet: 103, coveragePct: '0.0%',  aiGuess: 101, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'BIOCHEM': { subject: 'BIOCHEM', total: 49,  covered: 0,  notYet: 49,  coveragePct: '0.0%',  aiGuess: 48,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'PATHO':   { subject: 'PATHO',   total: 61,  covered: 0,  notYet: 61,  coveragePct: '0.0%',  aiGuess: 58,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'MICRO':   { subject: 'MICRO',   total: 43,  covered: 0,  notYet: 43,  coveragePct: '0.0%',  aiGuess: 42,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'ANAT':    { subject: 'ANAT',    total: 55,  covered: 0,  notYet: 55,  coveragePct: '0.0%',  aiGuess: 48,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'PHARMA':  { subject: 'PHARMA',  total: 69,  covered: 0,  notYet: 69,  coveragePct: '0.0%',  aiGuess: 69,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'DM':      { subject: 'DM',      total: 89,  covered: 0,  notYet: 89,  coveragePct: '0.0%',  aiGuess: 88,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'OMR':     { subject: 'OMR',     total: 48,  covered: 0,  notYet: 48,  coveragePct: '0.0%',  aiGuess: 48,  vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 0,  era2017Covered: 0, pendingPlaceholders: 0 },
+    'ORTHO':   { subject: 'ORTHO',   total: 302, covered: 35, notYet: 267, coveragePct: '11.6%', aiGuess: 302, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: 'Add Extra Source', era2017Total: 14, era2017Covered: 5, pendingPlaceholders: 19 }
   }
 };

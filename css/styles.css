@@ -1606,3 +1606,74 @@ details[open] > .collapse-summary::before {
   font-size: 12px;
   color: var(--text);
 }
+
+/* ==========================================================================
+   v7 Upgrades: PYQ Coverage % Card, All Subjects Matrix, No Active Lane Badge
+   ========================================================================== */
+.pyq-cov-card {
+  margin-bottom: 11px;
+}
+.pyq-cov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pyq-cov-toggle {
+  min-height: 28px !important;
+  padding: 3px 9px !important;
+  font-size: 11.5px !important;
+}
+.intel-sub {
+  display: block;
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.tag-pill.lane-no-active {
+  background: var(--info-dim);
+  color: var(--info-text);
+  border-color: rgba(56, 189, 248, 0.3);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.subj-matrix-wrap {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  overflow-x: auto;
+}
+.subj-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.subj-matrix-table th,
+.subj-matrix-table td {
+  padding: 5px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.subj-matrix-table th {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+.subj-matrix-table th.num,
+.subj-matrix-table td.num {
+  text-align: right;
+}
+.subj-matrix-table tr.active-row {
+  background: var(--accent-dim);
+}
+.subj-matrix-table tr:last-child td {
+  border-bottom: none;
+}

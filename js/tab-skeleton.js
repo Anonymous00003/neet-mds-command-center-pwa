@@ -30,6 +30,7 @@ let revealedBatches = new Set();
 let revealedSingle = new Set();
 let revealedPyqs = new Set();
 let pickedPyqOpt = {};
+let showAllSubjectsPyqTable = false;
 
 // Add Notes local UI state (draft persisted separately with 24h TTL)
 let uploadFiles = []; // in-memory File refs (not persisted in localStorage)
@@ -286,23 +287,84 @@ function renderStudySubTab(container, ctx) {
       </select>
     </div>
 
-    <!-- Compact PYQ & Coverage Intelligence Bar -->
-    ${pyqSum ? `
-      <div class="intel-strip">
-        <div class="intel-cell">
-          <span class="intel-lbl">PYQ Covered</span>
-          <strong class="mono">${escapeHtml(pyqSum.coveragePct)} <span class="xsmall muted">(${pyqSum.covered}/${pyqSum.total})</span></strong>
+    <!-- Compact PYQ Coverage % Card (with toggleable All Subjects % table) -->
+    ${(() => {
+      const subjectStats = data.tracker?.subjectStats || {};
+      const subjCovRows = (data.noteCoverage || []).filter((c) => c.subject === selectedSubject);
+      const hasAnyData = Boolean(pyqSum || subjCovRows.length > 0);
+      const eraTotal = pyqSum?.era2017Total || 0;
+      const eraCov = pyqSum?.era2017Covered || 0;
+      const eraPct = eraTotal > 0 ? `${Math.round((eraCov / eraTotal) * 100)}%` : (pyqSum?.vvvPct || '—');
+      const vvvFallback = eraTotal === 0 && pyqSum?.vvvTotal > 0
+        ? `${pyqSum.vvvCovered}/${pyqSum.vvvTotal} VVV`
+        : `${eraCov}/${eraTotal}`;
+      const covPctVal = pyqSum ? (pyqSum.coveragePct || '0.0%') : (subjCovRows.length > 0 ? 'Partial' : null);
+
+      return `
+        <div class="card card-tight pyq-cov-card">
+          <div class="pyq-cov-head">
+            <span class="section-title" style="margin:0;font-size:11.5px;">PYQ Coverage % · ${escapeHtml(selectedSubject)}</span>
+            <button type="button" class="btn btn-sm btn-ghost pyq-cov-toggle" id="btn-toggle-all-subj-pyq">
+              All Subjects % ${showAllSubjectsPyqTable ? '▴' : '▾'}
+            </button>
+          </div>
+          ${hasAnyData ? `
+            <div class="intel-strip" style="margin-bottom:0;margin-top:8px;">
+              <div class="intel-cell">
+                <span class="intel-lbl">Covered</span>
+                <strong class="mono text-success">${escapeHtml(covPctVal || '0.0%')}</strong>
+                <span class="intel-sub mono">${pyqSum ? `${pyqSum.covered}/${pyqSum.total}` : `${subjCovRows.length} topic`}</span>
+              </div>
+              <div class="intel-cell">
+                <span class="intel-lbl">2017+ Era</span>
+                <strong class="mono text-accent">${escapeHtml(eraTotal > 0 ? eraPct : '0%')}</strong>
+                <span class="intel-sub mono">${escapeHtml(vvvFallback)}</span>
+              </div>
+              <div class="intel-cell">
+                <span class="intel-lbl">Uncovered</span>
+                <strong class="mono text-danger">${pyqSum ? pyqSum.notYet : '—'}</strong>
+                <span class="intel-sub">rev. audit</span>
+              </div>
+            </div>
+          ` : `
+            <div class="small muted" style="margin-top:7px;">Pending Sheet sync</div>
+          `}
+
+          ${showAllSubjectsPyqTable ? `
+            <div class="subj-matrix-wrap">
+              <table class="subj-matrix-table">
+                <thead>
+                  <tr>
+                    <th>Subj</th>
+                    <th class="num">Cov h</th>
+                    <th class="num">Left h</th>
+                    <th class="num">PYQ %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${SUBJECT_CODES.map((code) => {
+                    const st = subjectStats[code] || Object.values(subjectStats).find((x) => String(x.subject || '').toUpperCase() === code.toUpperCase()) || null;
+                    const ps = (data.pyqSummary || {})[code] || null;
+                    const covH = st ? Number(st.watchedHrs).toFixed(1) : '—';
+                    const leftH = st ? Number(st.leftHrs).toFixed(1) : '—';
+                    const pPct = ps ? (ps.coveragePct || '0.0%') : '—';
+                    const isActive = code === selectedSubject;
+                    return `
+                      <tr class="${isActive ? 'active-row' : ''}">
+                        <td><strong>${escapeHtml(code)}</strong></td>
+                        <td class="num mono">${covH}</td>
+                        <td class="num mono">${leftH}</td>
+                        <td class="num mono ${ps && ps.covered > 0 ? 'text-success' : 'muted'}">${escapeHtml(pPct)}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : ''}
         </div>
-        <div class="intel-cell">
-          <span class="intel-lbl">2017+ Era</span>
-          <strong class="mono text-accent">${pyqSum.era2017Total > 0 ? `${pyqSum.era2017Covered}/${pyqSum.era2017Total}` : `${pyqSum.vvvCovered}/${pyqSum.vvvTotal} VVV`}</strong>
-        </div>
-        <div class="intel-cell">
-          <span class="intel-lbl">Uncovered</span>
-          <strong class="mono text-danger">${pyqSum.notYet} left</strong>
-        </div>
-      </div>
-    ` : ''}
+      `;
+    })()}
 
     ${topics.length > 0 ? `
       <!-- Topic Action Bar -->
@@ -444,6 +506,14 @@ function renderStudySubTab(container, ctx) {
       selectedTopic = e.target.value;
       revealedBatches.clear();
       revealedSingle.clear();
+      renderTabSkeleton(container.parentElement, ctx);
+    });
+  }
+
+  const allSubjBtn = container.querySelector('#btn-toggle-all-subj-pyq');
+  if (allSubjBtn) {
+    allSubjBtn.addEventListener('click', () => {
+      showAllSubjectsPyqTable = !showAllSubjectsPyqTable;
       renderTabSkeleton(container.parentElement, ctx);
     });
   }

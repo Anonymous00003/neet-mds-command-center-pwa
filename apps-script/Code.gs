@@ -52,9 +52,9 @@ function doGet() {
   return jsonOut({
     ok: true,
     service: 'NEET MDS 2027 Command Center Backend',
-    version: '1.1.0-verified',
+    version: '1.2.1-verified',
     defaultDryRun: true,
-    schemasVerified: '2026-12-27'
+    schemasVerified: '2026-12-28'
   });
 }
 
@@ -349,10 +349,10 @@ function pullSnapshot_(ids) {
   const subjectStats = {};
   const subjSh = trackerSs.getSheetByName('SUBJECTS');
   if (subjSh && subjSh.getLastRow() >= 6) {
-    const sVals = subjSh.getRange(6, 1, Math.min(subjSh.getLastRow() - 5, 22), 12).getDisplayValues();
+    const sVals = subjSh.getRange(6, 1, Math.min(subjSh.getLastRow() - 5, 25), 12).getDisplayValues();
     sVals.forEach(function(r) {
       const code = String(r[0] || '').trim();
-      if (!code) return;
+      if (!code || code.toUpperCase() === 'TOTAL') return;
       const goatTotal = Number(r[10]) || 0;
       const goatDone = Number(r[11]) || 0;
       subjectStats[code] = {
