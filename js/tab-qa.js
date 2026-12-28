@@ -11,7 +11,8 @@ import { SUBJECT_CODES } from './config.js';
 import { escapeHtml, mdBoldToHtml } from './sync.js';
 import {
   pyqHitKey, formatPyqRefLabel, formatPyqPipeRefLabel, isIndirectPyq,
-  matchesSubjectTopic, comparePageThenQNo, parseOptionsABCD, extractCorrectLetter, getTodayISO
+  matchesSubjectTopic, isPlaceholderPyqRow, buildTopicBadgesDisplay,
+  mergePyqHitsWithIndex, comparePageThenQNo, parseOptionsABCD, extractCorrectLetter, getTodayISO
 } from './pyq-utils.js';
 
 let selectedSubject = 'ORTHO';
@@ -103,6 +104,7 @@ function renderPyqCard(hit, isIndirect, opts = {}) {
       <div class="pyq-quiz-head">
         <span class="pyq-ref-label mono">${escapeHtml(refLabel)}</span>
         <div class="pyq-pill-row">
+          ${hit.fromPyqIndex ? `<span class="tag-pill">PYQ_INDEX</span>` : ''}
           ${isIndirect ? `<span class="tag-pill pending">Not taught yet — watching across subjects</span>` : ''}
           ${status ? `<span class="tag-pill ${statusPillCls}">${escapeHtml(status)}${hit.intervalDays ? ` · ${hit.intervalDays}d` : ''}</span>` : ''}
           ${isDue ? `<span class="tag-pill overdue">Due</span>` : ''}
@@ -202,8 +204,13 @@ export function renderTabQA(container, ctx) {
 
   const forgotCount = needRecall.filter(isForgotRow).length;
 
-  // Match PYQ_HITS for selected Subject + Topic
-  const topicPyqs = (data.pyqHits || []).filter((h) => matchesSubjectTopic(h, selectedSubject, selectedTopic));
+  // Filter NONE placeholders from PYQ_HITS and merge read-only PYQ_INDEX rows (deduped)
+  const rawSubjectPyqHits = (data.pyqHits || []).filter(
+    (h) => String(h.matchedSubject || h.subject || '').trim().toUpperCase() === selectedSubject
+  );
+  const nonePlaceholderCount = rawSubjectPyqHits.filter(isPlaceholderPyqRow).length;
+  const mergedPyqs = mergePyqHitsWithIndex(data.pyqHits || [], data.pyqIndex || []);
+  const topicPyqs = mergedPyqs.filter((h) => matchesSubjectTopic(h, selectedSubject, selectedTopic));
   const directPyqs = topicPyqs.filter((h) => !isIndirectPyq(h));
   const indirectPyqs = topicPyqs.filter(isIndirectPyq);
   const todayIso = getTodayISO();
@@ -269,6 +276,7 @@ export function renderTabQA(container, ctx) {
                 const isRed = r.reserveTag === 'red' || String(r.revisionStatus || '').includes('🔴');
                 const isYellow = !isRed && (r.reserveTag === 'yellow' || String(r.revisionStatus || '').includes('🟡'));
                 const isMB = r.isMB || String(r.qNo).startsWith('MB(');
+                const badgeText = buildTopicBadgesDisplay(r);
                 return `
                   <article class="qa-card ${isMB ? 'is-mb' : ''} ${isRed ? 'flag-red' : isYellow ? 'flag-yellow' : ''}">
                     <div class="qa-head">
@@ -277,7 +285,7 @@ export function renderTabQA(container, ctx) {
                         <span class="muted">${escapeHtml(r.page)}</span>
                         ${isMB ? `<span class="tag-pill mb">MB</span>` : ''}
                       </span>
-                      <span class="qa-badges">${escapeHtml(r.badges && r.badges !== '—' ? r.badges : '')}</span>
+                      <span class="qa-badges">${escapeHtml(badgeText)}</span>
                     </div>
                     <div class="qa-text">${mdBoldToHtml(r.question)}</div>
                     ${!isBatchOpen && !isSingleOpen ? `
@@ -313,7 +321,7 @@ export function renderTabQA(container, ctx) {
                   <div class="qa-card ${r.isMB ? 'is-mb' : ''}" style="background:var(--surface-sunken);">
                     <div class="qa-head">
                       <span class="qa-id"><strong>${escapeHtml(r.qNo)}</strong> <span class="muted">${escapeHtml(r.page)}</span></span>
-                      <span class="qa-badges">${escapeHtml(r.badges && r.badges !== '—' ? r.badges : '')}</span>
+                      <span class="qa-badges">${escapeHtml(buildTopicBadgesDisplay(r))}</span>
                     </div>
                     <div class="qa-text">${mdBoldToHtml(r.answer)}</div>
                     ${r.pyqTwist && r.pyqTwist !== '—' ? `<div class="qa-twist">${mdBoldToHtml(r.pyqTwist)}</div>` : ''}
@@ -341,7 +349,7 @@ export function renderTabQA(container, ctx) {
                 <div class="qa-card" style="background:var(--surface-sunken);">
                   <div class="qa-head">
                     <span class="qa-id"><strong>${escapeHtml(r.qNo)}</strong> <span class="muted">${escapeHtml(r.page)}</span></span>
-                    <span class="qa-badges">${escapeHtml(r.badges && r.badges !== '—' ? r.badges : '')}</span>
+                    <span class="qa-badges">${escapeHtml(buildTopicBadgesDisplay(r))}</span>
                   </div>
                   <div class="small fw-600" style="margin-bottom:4px;">${mdBoldToHtml(r.question)}</div>
                   <div class="small secondary">${mdBoldToHtml(r.answer)}</div>
@@ -364,6 +372,12 @@ export function renderTabQA(container, ctx) {
           <span class="count-chip ${directDueCount > 0 ? 'danger' : 'info'}">${directPyqs.length} ready${indirectPyqs.length ? ` · ${indirectPyqs.length} pending` : ''}</span>
         </div>
 
+        ${nonePlaceholderCount > 0 ? `
+          <div class="xsmall muted" style="margin:-4px 0 8px;">
+            ${nonePlaceholderCount} blank <code>PYQ_HITS</code> placeholder row(s) skipped (<code>Q_No = NONE</code>).${directPyqs.some((h) => h.fromPyqIndex) ? ' Showing real MCQs from <code>PYQ_INDEX</code>.' : ' Re-deploy <code>Code.gs v1.6.0-v11</code> to load <code>PYQ_INDEX</code> MCQs.'}
+          </div>
+        ` : ''}
+
         <!-- Group 1: Direct PYQs (Ready) -->
         <details class="card card-tight pyq-group" id="qa-pyq-direct-details" ${directPyqExpanded ? 'open' : ''}>
           <summary class="collapse-summary">
@@ -372,7 +386,7 @@ export function renderTabQA(container, ctx) {
           </summary>
           <div style="margin-top:10px;">
             ${directPyqs.length === 0 ? `
-              <div class="small muted">No direct PYQs matched to this topic yet. Run <strong>Pull Live</strong> after indexing.</div>
+              <div class="small muted">No PYQ references matched to this subject/topic yet. Tap <strong>Pull Live</strong> after deploying <code>Code.gs v1.6.0-v11</code>.</div>
             ` : directPyqs.map((h) => renderPyqCard(h, false)).join('')}
           </div>
         </details>

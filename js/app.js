@@ -86,6 +86,8 @@ function updateChrome() {
     banners.push(`<div class="banner offline"><span class="banner-icon">📡</span><div class="banner-body"><strong>Offline.</strong> All Anki &amp; PYQ ratings save locally and sync later.</div></div>`);
   } else if (state.data.isPreviewData) {
     banners.push(`<div class="banner dry"><span class="banner-icon">🧪</span><div class="banner-body"><strong>Preview cache</strong> (Dry-Run ON). Tap <strong>Pull Live</strong> to load your Google Sheets.</div></div>`);
+  } else if (!state.data.backendVersion || state.data.backendVersion < '1.6.0') {
+    banners.push(`<div class="banner dry"><span class="banner-icon">⚠️</span><div class="banner-body"><strong>Old Apps Script backend (${escapeHtml(state.data.backendVersion || 'v1.1.0')}).</strong> Re-deploy <code>Code.gs v1.6.0-v11</code> to unlock <code>PYQ_INDEX</code> MCQs, <code>PYQ_HITS O:AF</code>, and 18-subject hours.</div></div>`);
   }
   els.banners.innerHTML = banners.join('');
 }
@@ -192,6 +194,20 @@ async function handleRatePyq(hit, outcome) {
 
   await persistData();
 
+  if (hit.fromPyqIndex) {
+    // Also mirror state onto the matching pyqIndex entry so ratings persist across renders/reloads
+    const matchIdx = (state.data.pyqIndex || []).find((x) =>
+      String(x.subject || '').toUpperCase() === String(hit.subject || '').toUpperCase() &&
+      String(x.year || '') === String(hit.year || '') &&
+      String(x.qNo || '') === String(hit.qNo || '')
+    );
+    if (matchIdx) Object.assign(matchIdx, next);
+    await persistData();
+    showToast(`PYQ_INDEX Q${hit.qNo} → ${next.attemptStatus} · ${next.intervalDays}d (local only)`, 'info');
+    renderActiveTab();
+    return;
+  }
+
   const key = pyqHitKey(hit);
   await enqueueSyncItem({
     type: 'PYQ_QUIZ_ATTEMPT',
@@ -235,14 +251,21 @@ async function handlePullLive() {
     if (snap.noteCoverage) state.data.noteCoverage = snap.noteCoverage;
     if (snap.skeletonRows) state.data.skeletonRows = snap.skeletonRows;
     if (Array.isArray(snap.pyqHits)) state.data.pyqHits = snap.pyqHits;
+    if (Array.isArray(snap.pyqIndex)) state.data.pyqIndex = snap.pyqIndex;
     if (snap.pyqSummary) state.data.pyqSummary = snap.pyqSummary;
     if (Array.isArray(snap.endSummaries)) state.data.endSummaries = snap.endSummaries;
     if (snap.examinerSummaries) state.data.examinerSummaries = snap.examinerSummaries;
+    state.data.backendVersion = snap.backendVersion || '';
     state.data.isPreviewData = false;
     state.data.lastPulledAt = new Date().toISOString();
     await persistData();
     const pyqCount = Array.isArray(state.data.pyqHits) ? state.data.pyqHits.length : 0;
-    showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${pyqCount} PYQs.`, 'success');
+    const idxCount = Array.isArray(state.data.pyqIndex) ? state.data.pyqIndex.length : 0;
+    if (!state.data.backendVersion || state.data.backendVersion < '1.6.0') {
+      showToast(`Pulled live (old Apps Script): ${state.data.skeletonRows.length} Q&As. Re-deploy Code.gs v1.6.0-v11!`, 'warn');
+    } else {
+      showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${pyqCount} PYQ_HITS, ${idxCount} PYQ_INDEX.`, 'success');
+    }
   } catch (err) {
     showToast(`Pull failed: ${err.message}`, 'error');
   } finally {

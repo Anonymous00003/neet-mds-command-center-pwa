@@ -73,7 +73,7 @@ function doGet() {
   return jsonOut({
     ok: true,
     service: 'NEET MDS 2027 Revision PWA Backend',
-    version: '1.5.0-v10',
+    version: '1.6.0-v11',
     defaultDryRun: true,
     schemasVerified: '2026-12-28'
   });
@@ -517,9 +517,10 @@ function pullSnapshot_(ids) {
     });
   }
 
-  // 5b) PYQ Master — PYQ_INDEX read-only lookup map (year|qNo -> stem, options A-D, correct, eraScore, trap)
+  // 5b) PYQ Master — PYQ_INDEX read-only lookup map + lightweight array for Q&A fallback when PYQ_HITS has NONE placeholders
   // NEVER writes to PYQ_INDEX (cols M-R are live formulas).
   const pyqIndexMap = {};
+  const pyqIndex = [];
   const idxSh = pyqSs.getSheetByName('PYQ_INDEX');
   if (idxSh && idxSh.getLastRow() > PYQ_HEADER_ROW) {
     const idxLast = idxSh.getLastRow();
@@ -528,9 +529,26 @@ function pullSnapshot_(ids) {
     idxVals.forEach(function(r) {
       const yr = String(r[0] || '').trim();
       const qNo = String(r[1] || '').trim();
+      const pdfPage = String(r[2] || '').trim();
       const subj = String(r[3] || '').trim();
-      const covered = String(r[12] || '').trim().toLowerCase() === 'covered';
+      const topic = String(r[4] || '').trim();
+      const stem = String(r[5] || '').trim();
+      const options = {
+        A: String(r[6] || '').trim(),
+        B: String(r[7] || '').trim(),
+        C: String(r[8] || '').trim(),
+        D: String(r[9] || '').trim()
+      };
+      const correct = String(r[10] || '').trim();
+      const answerSource = String(r[11] || 'PYQ_INDEX').trim();
+      const coveredRaw = String(r[12] || '').trim();
+      const covered = coveredRaw.toLowerCase() === 'covered';
+      const notesPage = String(r[13] || '').trim();
+      const notesTopic = String(r[14] || '').trim();
       const eraScore = parseInt(String(r[15] || '0'), 10) || 0;
+      const importance = String(r[16] || '').trim();
+      const matchedIn = String(r[17] || '').trim();
+      const buzzTrap = String(r[18] || '').trim();
       const is2017Plus = eraScore >= 4 || /(201[7-9]|202\d)/.test(yr);
       if (subj && pyqSummary[subj] && is2017Plus) {
         pyqSummary[subj].era2017Total++;
@@ -538,19 +556,35 @@ function pullSnapshot_(ids) {
       }
       if (!yr || !qNo) return;
       pyqIndexMap[yr + '|' + qNo] = {
-        stem: String(r[5] || '').trim(),
-        options: {
-          A: String(r[6] || '').trim(),
-          B: String(r[7] || '').trim(),
-          C: String(r[8] || '').trim(),
-          D: String(r[9] || '').trim()
-        },
-        correct: String(r[10] || '').trim(),
-        answerSource: String(r[11] || 'PYQ_INDEX').trim(),
+        stem: stem,
+        options: options,
+        correct: correct,
+        answerSource: answerSource,
         eraScore: eraScore,
-        importance: String(r[16] || '').trim(),
-        buzzTrap: String(r[18] || '').trim()
+        importance: importance,
+        buzzTrap: buzzTrap
       };
+      if (subj && stem) {
+        pyqIndex.push({
+          year: yr,
+          qNo: qNo,
+          pdfPage: pdfPage,
+          pdfName: 'PYQ_INDEX',
+          subject: subj,
+          topic: topic,
+          stem: stem,
+          options: options,
+          correct: correct,
+          answerSource: answerSource,
+          covered: coveredRaw,
+          notesPage: notesPage,
+          notesTopic: notesTopic,
+          eraScore: eraScore,
+          importance: importance,
+          matchedIn: matchedIn,
+          buzzTrap: buzzTrap
+        });
+      }
     });
   }
 
@@ -708,6 +742,7 @@ function pullSnapshot_(ids) {
 
   return {
     ok: true,
+    backendVersion: '1.6.0-v11',
     schemasVerified: '2026-12-28',
     tracker: {
       asOfDate: new Date().toISOString().slice(0, 10),
@@ -725,8 +760,9 @@ function pullSnapshot_(ids) {
     skeletonRows: skeletonRows,
     endSummaries: endSummaries,
     pyqHits: pyqHits,
+    pyqIndex: pyqIndex,
     pyqSummary: pyqSummary,
-    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs (Is_Volatile + Mastered), END_SUMMARY, PYQ_HITS (O:AF), and PYQ_SUMMARY.'
+    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs, END_SUMMARY, PYQ_HITS (O:AF), PYQ_INDEX (read-only), and PYQ_SUMMARY.'
   };
 }
 

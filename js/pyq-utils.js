@@ -117,6 +117,86 @@ export function matchesSubjectTopic(hit, subject, topic) {
   return selTokens.some((st) => hitTokens.some((ht) => tokensMatch(st, ht)));
 }
 
+export function isPlaceholderPyqRow(hit) {
+  if (!hit) return true;
+  if (isIndirectPyq(hit)) return false;
+  const q = String(hit.qNo || '').trim().toUpperCase();
+  const stem = String(hit.questionStem || hit.stem || '').trim();
+  return (!q || q === 'NONE') && !stem;
+}
+
+/**
+ * Ensures Q&A cards show PYQ year or Q# tag even when Badges col only has bare 📌 or lacks [year].
+ * Skips generic "Subject PYQ (Year N/A)" boilerplate so rows without real dates stay clean.
+ */
+export function buildTopicBadgesDisplay(row) {
+  const rawBadges = String(row?.badges || '').trim();
+  const cleanBadges = rawBadges === '—' || rawBadges === '-' ? '' : rawBadges;
+  const hasBracketTag = /\[[^\]]+\]/.test(cleanBadges);
+
+  if (hasBracketTag) return cleanBadges;
+
+  const pyqYearsRaw = String(row?.pyqYears || '').trim();
+  const yearMatches = pyqYearsRaw.match(/\b(19|20)\d{2}\b/g) || [];
+  const uniqueYears = [...new Set(yearMatches)].sort((a, b) => Number(b) - Number(a));
+  const twist = String(row?.pyqTwist || '').trim();
+  const qMatch = twist.match(/\b(Q\.?\s*\d+[a-z]?)\b/i);
+  const qRef = qMatch ? qMatch[1].replace(/\s+/g, '').replace(/^q\.?/i, 'Q') : '';
+
+  if (cleanBadges.includes('📌')) {
+    if (uniqueYears.length > 0) {
+      return cleanBadges.replace('📌', `📌[${uniqueYears.join(', ')}]`);
+    }
+    if (qRef) {
+      return cleanBadges.replace('📌', `📌[${qRef}]`);
+    }
+    return cleanBadges;
+  }
+
+  if (uniqueYears.length > 0) {
+    return `${cleanBadges ? cleanBadges + ' ' : ''}📌[${uniqueYears.join(', ')}]`;
+  }
+  return cleanBadges;
+}
+
+/**
+ * Merges PYQ_HITS rows with read-only PYQ_INDEX rows (deduped by subject|year|qNo),
+ * so topics with NONE placeholders in PYQ_HITS still show real PYQ MCQs from PYQ_INDEX.
+ */
+export function mergePyqHitsWithIndex(pyqHits, pyqIndex) {
+  const realHits = (pyqHits || []).filter((h) => !isPlaceholderPyqRow(h));
+  const seen = new Set(
+    realHits.map((h) => {
+      const s = String(h.matchedSubject || h.subject || '').trim().toUpperCase();
+      const y = String(h.year || '').trim().toLowerCase();
+      const q = String(h.qNo || '').trim().toUpperCase().replace(/^Q\.?/, '');
+      return `${s}|${y}|${q}`;
+    })
+  );
+
+  const extras = [];
+  for (const row of (pyqIndex || [])) {
+    const s = String(row.subject || '').trim().toUpperCase();
+    const y = String(row.year || '').trim().toLowerCase();
+    const q = String(row.qNo || '').trim().toUpperCase().replace(/^Q\.?/, '');
+    const k = `${s}|${y}|${q}`;
+    if (!s || !q || seen.has(k)) continue;
+    seen.add(k);
+    extras.push({
+      ...row,
+      fromPyqIndex: true,
+      matchType: 'DIRECT',
+      readyState: String(row.covered || '').toLowerCase() === 'covered' ? 'READY' : 'READY',
+      matchedSubject: row.subject,
+      matchedTopic: row.notesTopic || row.topic || '',
+      questionStem: row.stem || '',
+      correctAnswer: row.correct || '',
+      explanationHook: row.buzzTrap || ''
+    });
+  }
+  return [...realHits, ...extras];
+}
+
 /**
  * Strict natural Page_No -> Q_No comparator (e.g. P1 < P2 < P10; 1.1 < 1.2 < 2.1a < 2.1b).
  */
