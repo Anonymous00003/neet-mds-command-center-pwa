@@ -16,7 +16,15 @@ export const INITIAL_SEED_DATA = {
       { id: 'REV_OP_1', subject: 'OP', topic: 'Odontogenic_Tumors', stage: 'R1', ladder: 'Standard', dueDate: '2026-12-28', sessionDate: '2026-12-25', status: 'pending' },
       { id: 'REV_ORTHO_2', subject: 'ORTHO', topic: 'Cephalometrics', stage: 'R1', ladder: 'Standard', dueDate: '2026-12-30', sessionDate: '2026-12-27', status: 'pending' },
       { id: 'REV_CONS_1', subject: 'CONS', topic: 'Endodontic_Diagnosis', stage: 'R2', ladder: 'Standard', dueDate: '2026-12-27', sessionDate: '2026-12-20', status: 'pending' }
-    ]
+    ],
+    subjectStats: {
+      'ORTHO': { subject: 'ORTHO', lectureHrs: 28, watchedHrs: 10.5, leftHrs: 17.5, donePct: '38%' },
+      'CONS': { subject: 'CONS', lectureHrs: 32, watchedHrs: 8, leftHrs: 24, donePct: '25%' },
+      'OP': { subject: 'OP', lectureHrs: 30, watchedHrs: 5, leftHrs: 25, donePct: '17%' },
+      'GEN SX': { subject: 'GEN SX', lectureHrs: 22, watchedHrs: 3, leftHrs: 19, donePct: '14%' },
+      'PROSTHO': { subject: 'PROSTHO', lectureHrs: 34, watchedHrs: 0, leftHrs: 34, donePct: '0%' },
+      'DM': { subject: 'DM', lectureHrs: 18, watchedHrs: 0, leftHrs: 18, donePct: '0%' }
+    }
   },
 
   noteCoverage: [
@@ -537,6 +545,34 @@ export const INITIAL_SEED_DATA = {
       lastAttempted: '2026-12-27',
       nextDueDate: '2026-12-28',
       suggestedStatus: 'Attempted-Wrong',
+      readyState: 'READY'
+    },
+    {
+      matchKey: 'ORTHO_PYQ_Pack.pdf|9|33',
+      compositeKey: 'ORTHO|9|2021|33',
+      matchType: 'DIRECT',
+      pdfName: 'ORTHO_PYQ_Pack.pdf',
+      pdfPage: '9',
+      qNo: '33',
+      year: '2021',
+      subject: 'ORTHO',
+      topic: 'Introduction, Growth & Development, Classification & Cephalometry',
+      matchedSubject: 'ORTHO',
+      matchedTopic: 'Introduction, Growth & Development, Classification & Cephalometry',
+      questionStem: '',
+      stem: '',
+      stemPending: true,
+      optionsABCD: '',
+      correctAnswer: '',
+      explanationHook: '',
+      whatNotesSay: 'Compare Steiner ANB vs Wits appraisal & Angle classification.',
+      attemptStatus: '',
+      wrongCount: 0,
+      guessCount: 0,
+      intervalDays: 0,
+      lastAttempted: '',
+      nextDueDate: '',
+      suggestedStatus: 'Suggested',
       readyState: 'READY'
     }
   ],

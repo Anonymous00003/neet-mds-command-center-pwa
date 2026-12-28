@@ -73,7 +73,7 @@ function doGet() {
   return jsonOut({
     ok: true,
     service: 'NEET MDS 2027 Revision PWA Backend',
-    version: '1.4.0-pyq-quiz',
+    version: '1.5.0-v10',
     defaultDryRun: true,
     schemasVerified: '2026-12-28'
   });
@@ -531,7 +531,8 @@ function pullSnapshot_(ids) {
       const subj = String(r[3] || '').trim();
       const covered = String(r[12] || '').trim().toLowerCase() === 'covered';
       const eraScore = parseInt(String(r[15] || '0'), 10) || 0;
-      if (subj && pyqSummary[subj] && eraScore >= 4) {
+      const is2017Plus = eraScore >= 4 || /(201[7-9]|202\d)/.test(yr);
+      if (subj && pyqSummary[subj] && is2017Plus) {
         pyqSummary[subj].era2017Total++;
         if (covered) pyqSummary[subj].era2017Covered++;
       }
@@ -554,7 +555,7 @@ function pullSnapshot_(ids) {
   }
 
   // 5c) PYQ Master — PYQ_HITS (Header Row 5, A-AF; col M Checked? (Y), col N key FORMULA, cols O-AF Quiz & Smart Retry)
-  // Empty NONE placeholder rows without quiz content are counted into pendingPlaceholders instead of sent as blank cards.
+  // True NONE placeholders are counted into pendingPlaceholders; real legacy rows with empty Question_Stem are kept with stemPending: true.
   const pyqHits = [];
   const hitsSh = pyqSs.getSheetByName('PYQ_HITS');
   if (hitsSh && hitsSh.getLastRow() > PYQ_HEADER_ROW) {
@@ -626,12 +627,12 @@ function pullSnapshot_(ids) {
       const nextDueDate = normalizeSheetDate_(r[cNextDue]);
       const suggestedStatus = String(r[cSuggested] || 'Suggested').trim() || 'Suggested';
 
-      const joined = (pyqYear && pyqQNo && pyqQNo !== 'NONE') ? (pyqIndexMap[pyqYear + '|' + pyqQNo] || null) : null;
+      const joined = (pyqYear && pyqQNo && pyqQNo.toUpperCase() !== 'NONE') ? (pyqIndexMap[pyqYear + '|' + pyqQNo] || null) : null;
       const stem = quizStem || (joined && joined.stem) || rawAsked;
-      const hasQuizContent = Boolean((stem || optionsABCD || pdfName) && pyqQNo && pyqQNo !== 'NONE');
+      const hasRealRef = Boolean(pyqQNo && pyqQNo.toUpperCase() !== 'NONE');
       const isIndirect = /indirect|pending|not\s*taught|cross/i.test(rawMatchType);
 
-      if (!hasQuizContent && !isIndirect) {
+      if (!hasRealRef && !stem && !isIndirect) {
         if (!pyqSummary[subj]) {
           pyqSummary[subj] = { subject: subj, total: 0, covered: 0, notYet: 0, coveragePct: '0.0%', aiGuess: 0, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: '', era2017Total: 0, era2017Covered: 0, pendingPlaceholders: 0 };
         }
@@ -662,6 +663,7 @@ function pullSnapshot_(ids) {
         s1QNo: String(r[3] || '').trim(),
         questionStem: stem,
         stem: stem,
+        stemPending: !stem,
         optionsABCD: optionsABCD,
         options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
         correctAnswer: correctAnswer,

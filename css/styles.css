@@ -2089,3 +2089,93 @@ details[open] > .collapse-summary::before {
 }
 .pyq-indirect-row::-webkit-details-marker { display: none; }
 
+/* ==========================================================================
+   v10 Subjects Progress & PYQ/PYT Coverage + Stem-Pending Reference Cards
+   ========================================================================== */
+.sp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sp-overall {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sp-overall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sp-overall-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.sp-track {
+  height: 9px;
+}
+.sp-overall-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.sp-overall-stats strong { color: var(--text); }
+.sp-toggle-summary {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.sp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sp-row {
+  padding: 9px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sp-row.is-active {
+  border-left: 3px solid var(--accent);
+}
+.sp-row.is-unstarted {
+  opacity: 0.78;
+}
+.sp-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sp-row-code-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sp-row-track {
+  height: 6px;
+}
+.sp-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-muted);
+}
+.pyq-stem-pending {
+  border-style: dashed;
+  background: var(--surface);
+  padding: 9px 11px;
+}
+
+

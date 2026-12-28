@@ -423,11 +423,17 @@ async function init() {
   }
 
   const savedData = await cacheGet('workspace_data');
-  // Migrate cleanly if old v7/v8 schema lacked Revision-only or PYQ Quiz preview fields
+  // Migrate cleanly if old v7/v8/v9 schema lacked Revision-only, PYQ Quiz, or Subject Progress preview fields
   if (savedData && Array.isArray(savedData.skeletonRows)) {
     state.data = savedData;
-    if (state.data.isPreviewData && !Array.isArray(state.data.pyqHits)) {
-      state.data.pyqHits = structuredClone(INITIAL_SEED_DATA.pyqHits);
+    if (state.data.isPreviewData) {
+      if (!Array.isArray(state.data.pyqHits)) {
+        state.data.pyqHits = structuredClone(INITIAL_SEED_DATA.pyqHits);
+      }
+      if (!state.data.tracker) state.data.tracker = structuredClone(INITIAL_SEED_DATA.tracker);
+      if (!state.data.tracker.subjectStats) {
+        state.data.tracker.subjectStats = structuredClone(INITIAL_SEED_DATA.tracker.subjectStats);
+      }
     }
   }
 

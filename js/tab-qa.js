@@ -10,8 +10,8 @@
 import { SUBJECT_CODES } from './config.js';
 import { escapeHtml, mdBoldToHtml } from './sync.js';
 import {
-  pyqHitKey, formatPyqRefLabel, isIndirectPyq, matchesSubjectTopic,
-  parseOptionsABCD, extractCorrectLetter, getTodayISO
+  pyqHitKey, formatPyqRefLabel, formatPyqPipeRefLabel, isIndirectPyq,
+  matchesSubjectTopic, comparePageThenQNo, parseOptionsABCD, extractCorrectLetter, getTodayISO
 } from './pyq-utils.js';
 
 let selectedSubject = 'ORTHO';
@@ -55,15 +55,39 @@ export function setQASelection(subject, topic, opts = {}) {
 function getTopics(data, subject) {
   const fromCov = (data.noteCoverage || []).filter((c) => c.subject === subject).map((c) => c.topic);
   const fromRows = (data.skeletonRows || []).filter((r) => r.subject === subject).map((r) => r.topic);
+  const baseTopics = [...new Set([...fromCov, ...fromRows])];
   const fromPyq = (data.pyqHits || [])
     .filter((h) => String(h.matchedSubject || h.subject || '').trim().toUpperCase() === subject)
     .map((h) => String(h.matchedTopic || h.topic || '').trim())
-    .filter(Boolean);
-  return [...new Set([...fromCov, ...fromRows, ...fromPyq])];
+    .filter((t) => t && !baseTopics.some((bt) => matchesSubjectTopic({ subject, matchedTopic: t, topic: t }, subject, bt)));
+  return [...new Set([...baseTopics, ...fromPyq])];
 }
 
 function renderPyqCard(hit, isIndirect, opts = {}) {
   const pk = pyqHitKey(hit);
+  const stem = String(hit.questionStem || hit.stem || '').trim();
+  const isStemPending = !stem;
+  const isFocused = Boolean(focusedPyqKey && focusedPyqKey === pk);
+  const status = String(hit.attemptStatus || '').trim();
+  const statusPillCls = status === 'Correct' ? 'done' : status === 'Wrong' ? 'overdue' : status === 'Guessed' ? 'late' : '';
+
+  // Older PYQ_HITS rows without Question_Stem: compact reference card instead of hiding or blank shell
+  if (isStemPending) {
+    const pipeRef = formatPyqPipeRefLabel(hit);
+    const noteHint = String(hit.whatNotesSay || hit.explanationHook || '').trim();
+    const rawTopic = String(hit.matchedTopic || hit.topic || '').trim();
+    return `
+      <article class="pyq-quiz-card pyq-stem-pending ${isIndirect ? 'is-indirect' : ''} ${isFocused ? 'is-focused' : ''}" data-pyq-card="${escapeHtml(pk)}">
+        <div class="pyq-quiz-head" style="margin-bottom:4px;">
+          <span class="pyq-ref-label mono">${escapeHtml(pipeRef || formatPyqRefLabel(hit))}</span>
+          <span class="tag-pill pending">Reference in Sheet — stem pending</span>
+        </div>
+        ${noteHint ? `<div class="xsmall secondary" style="margin-top:3px;">${mdBoldToHtml(noteHint)}</div>` : ''}
+        ${rawTopic ? `<div class="xsmall muted" style="margin-top:3px;">${escapeHtml(rawTopic.replace(/_/g, ' '))}${status ? ` · ${escapeHtml(status)}` : ''}</div>` : ''}
+      </article>
+    `;
+  }
+
   const refLabel = formatPyqRefLabel(hit);
   const parsed = parseOptionsABCD(hit);
   const chosen = pyqSelectedOption.get(pk) || '';
@@ -71,10 +95,6 @@ function renderPyqCard(hit, isIndirect, opts = {}) {
   const isRevealed = pyqRevealed.has(pk) || Boolean(chosen);
   const todayIso = getTodayISO();
   const isDue = (hit.attemptStatus === 'Wrong' || hit.attemptStatus === 'Guessed') && hit.nextDueDate && hit.nextDueDate <= todayIso;
-  const isFocused = Boolean(focusedPyqKey && focusedPyqKey === pk);
-  const status = String(hit.attemptStatus || '').trim();
-  const statusPillCls = status === 'Correct' ? 'done' : status === 'Wrong' ? 'overdue' : status === 'Guessed' ? 'late' : '';
-  const stem = hit.questionStem || hit.stem || '';
   const hook = hit.explanationHook || hit.buzzTrap || '';
   const ansText = hit.correctAnswer || hit.correct || '';
 
@@ -89,7 +109,7 @@ function renderPyqCard(hit, isIndirect, opts = {}) {
         </div>
       </div>
 
-      ${stem ? `<div class="qa-text pyq-stem">${mdBoldToHtml(stem)}</div>` : `<div class="small muted">Stem pending Sheet sync.</div>`}
+      <div class="qa-text pyq-stem">${mdBoldToHtml(stem)}</div>
 
       ${parsed.entries.length > 0 ? `
         <div class="pyq-opt-list">
@@ -164,9 +184,13 @@ export function renderTabQA(container, ctx) {
   const allTopicRows = (data.skeletonRows || []).filter(
     (r) => r.subject === selectedSubject && r.topic === selectedTopic
   );
-  // Keep core order, MB(...) right after last core row
-  const core = allTopicRows.filter((r) => !r.isMB && !String(r.qNo).startsWith('MB('));
-  const mbs = allTopicRows.filter((r) => r.isMB || String(r.qNo).startsWith('MB('));
+  // Strict natural Page_No -> Q_No ordering; MB(...) placed cleanly right after last core row
+  const core = allTopicRows
+    .filter((r) => !r.isMB && !String(r.qNo).startsWith('MB('))
+    .sort(comparePageThenQNo);
+  const mbs = allTopicRows
+    .filter((r) => r.isMB || String(r.qNo).startsWith('MB('))
+    .sort(comparePageThenQNo);
   const ordered = [...core, ...mbs];
 
   // Split into Section A (Need Recall: Unseen + 🟡/🔴) and Section B (Remembering / Glance: Mastered)

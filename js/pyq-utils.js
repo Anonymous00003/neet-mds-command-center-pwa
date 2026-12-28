@@ -44,6 +44,16 @@ export function formatPyqRefLabel(hit) {
   return [yr, [pdf, pg, q].filter(Boolean).join(' ')].filter(Boolean).join(' | ');
 }
 
+export function formatPyqPipeRefLabel(hit) {
+  const yr = String(hit.year || 'N/A').trim();
+  const pdf = String(hit.pdfName || '').trim();
+  const pgRaw = String(hit.pdfPage || '').trim();
+  const pg = pgRaw ? `p.${pgRaw.replace(/^p\.?/i, '')}` : '';
+  const qRaw = String(hit.qNo || '').trim();
+  const q = qRaw ? `Q${qRaw.replace(/^q/i, '')}` : '';
+  return [yr, pdf, pg, q].filter(Boolean).join(' | ');
+}
+
 export function isIndirectPyq(hit) {
   const mt = String(hit.matchType || '').trim().toLowerCase();
   if (mt.includes('indirect') || mt.includes('pending') || mt.includes('not taught') || mt.includes('cross')) {
@@ -52,14 +62,71 @@ export function isIndirectPyq(hit) {
   return String(hit.readyState || '').toUpperCase() === 'PENDING' && !mt;
 }
 
+const TOPIC_STOPWORDS = new Set([
+  'and', 'or', 'of', 'the', 'in', 'to', 'for', 'with', 'on', 'at', 'by', 'from', 'a', 'an', 'vs', 'part', 'topic', 'notes', 'misc'
+]);
+
+export function tokenizeTopic(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/&/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !TOPIC_STOPWORDS.has(w));
+}
+
+function tokensMatch(a, b) {
+  if (a === b) return true;
+  const minLen = Math.min(a.length, b.length);
+  if (minLen >= 5 && (a.startsWith(b) || b.startsWith(a))) return true;
+  if (minLen >= 6 && a.slice(0, 6) === b.slice(0, 6)) return true;
+  return false;
+}
+
+/**
+ * Matches PYQ_HITS row by Subject (case-insensitive) + normalized keyword/token overlap
+ * across Matched_Topic, legacy topic, and matchedIn against the selected topic label.
+ * e.g. "Introduction, Growth & Development, Classification & Cephalometry" matches
+ * "Growth_and_Development", "Cephalometrics", "Classification", or "Introduction".
+ */
 export function matchesSubjectTopic(hit, subject, topic) {
   const hs = String(hit.matchedSubject || hit.subject || '').trim().toUpperCase();
-  const ht = normalizeToken(hit.matchedTopic || hit.topic || '');
   const s = String(subject || '').trim().toUpperCase();
-  const t = normalizeToken(topic || '');
   if (hs !== s) return false;
-  if (!t) return true;
-  return ht === t || ht.includes(t) || t.includes(ht);
+
+  const selectedRaw = normalizeToken(topic || '');
+  if (!selectedRaw) return true;
+
+  const candidateTexts = [hit.matchedTopic, hit.topic, hit.matchedIn]
+    .map((v) => normalizeToken(v))
+    .filter(Boolean);
+  if (candidateTexts.length === 0) return true;
+
+  for (const ct of candidateTexts) {
+    if (ct === selectedRaw || ct.includes(selectedRaw) || selectedRaw.includes(ct)) {
+      return true;
+    }
+  }
+
+  const selTokens = tokenizeTopic(topic);
+  if (selTokens.length === 0) return true;
+  const hitTokens = [...new Set(candidateTexts.flatMap(tokenizeTopic))];
+  if (hitTokens.length === 0) return false;
+
+  return selTokens.some((st) => hitTokens.some((ht) => tokensMatch(st, ht)));
+}
+
+/**
+ * Strict natural Page_No -> Q_No comparator (e.g. P1 < P2 < P10; 1.1 < 1.2 < 2.1a < 2.1b).
+ */
+export function comparePageThenQNo(a, b) {
+  const pa = parseInt((String(a.page || '').match(/\d+/) || ['999999'])[0], 10);
+  const pb = parseInt((String(b.page || '').match(/\d+/) || ['999999'])[0], 10);
+  if (pa !== pb) return pa - pb;
+  const qa = String(a.qNo || '').trim();
+  const qb = String(b.qNo || '').trim();
+  return qa.localeCompare(qb, undefined, { numeric: true, sensitivity: 'base' });
 }
 
 /**

@@ -5,9 +5,11 @@
    "% Still Forgetting" (count of 🟡/🔴 items / total items in topic).
    ========================================================================== */
 
-import { PLANNER_DEFAULTS, addDaysISO } from './config.js';
+import { PLANNER_DEFAULTS, SUBJECT_CODES, addDaysISO } from './config.js';
 import { escapeHtml } from './sync.js';
 import { getDuePyqRetries, pyqHitKey, formatPyqRefLabel, getTodayISO } from './pyq-utils.js';
+
+let subjectsProgressExpanded = false;
 
 function daysBetween(aIso, bIso) {
   if (!aIso || !bIso) return 9999;
@@ -123,10 +125,118 @@ export function computeTopicSchedule(data, todayIso) {
   return topics;
 }
 
+export function computeSubjectsProgress(data) {
+  const subjectStats = (data.tracker && data.tracker.subjectStats) || {};
+  const pyqSummary = data.pyqSummary || {};
+  const noteCov = data.noteCoverage || [];
+
+  const allCodes = [...new Set([
+    ...SUBJECT_CODES,
+    ...Object.keys(subjectStats),
+    ...Object.keys(pyqSummary),
+    ...noteCov.map((c) => c.subject).filter(Boolean)
+  ])].filter((c) => c && String(c).toUpperCase() !== 'TOTAL');
+
+  const rows = allCodes.map((code) => {
+    const st = subjectStats[code] || {};
+    const pyq = pyqSummary[code] || {};
+    const topicsCount = noteCov.filter((c) => c.subject === code).length;
+
+    const lectureHrs = Number(st.lectureHrs) || 0;
+    const watchedHrs = Number(st.watchedHrs) || 0;
+    const leftHrs = st.leftHrs !== undefined && st.leftHrs !== ''
+      ? (Number(st.leftHrs) || 0)
+      : Math.max(0, lectureHrs - watchedHrs);
+    const hasHours = lectureHrs > 0;
+    const rawDonePct = parseFloat(String(st.donePct || '').replace('%', ''));
+    const portionPct = hasHours
+      ? Math.min(100, Math.round((watchedHrs / lectureHrs) * 100))
+      : (Number.isFinite(rawDonePct) ? Math.min(100, Math.round(rawDonePct)) : 0);
+    const portionLeftPct = Math.max(0, 100 - portionPct);
+
+    const pyqTotal = Number(pyq.total) || 0;
+    const pyqCovered = Number(pyq.covered) || 0;
+    const pyqPctNum = pyqTotal > 0 ? (pyqCovered / pyqTotal) * 100 : 0;
+    const pyqPctStr = pyq.coveragePct
+      ? String(pyq.coveragePct)
+      : (pyqTotal > 0 ? `${pyqPctNum.toFixed(1)}%` : '0.0%');
+    const eraTotal = Number(pyq.era2017Total) || 0;
+    const eraCovered = Number(pyq.era2017Covered) || 0;
+
+    const isActive = watchedHrs > 0 || pyqCovered > 0 || topicsCount > 0;
+    const barPct = hasHours ? portionPct : Math.round(pyqPctNum);
+
+    return {
+      code,
+      lectureHrs,
+      watchedHrs,
+      leftHrs,
+      hasHours,
+      portionPct,
+      portionLeftPct,
+      pyqTotal,
+      pyqCovered,
+      pyqPctNum,
+      pyqPctStr,
+      eraTotal,
+      eraCovered,
+      topicsCount,
+      isActive,
+      barPct
+    };
+  });
+
+  // Sort studied/active subjects first (highest progress / PYQs), then unstarted alphabetically
+  rows.sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (a.isActive && b.isActive) {
+      if (b.portionPct !== a.portionPct) return b.portionPct - a.portionPct;
+      if (b.pyqCovered !== a.pyqCovered) return b.pyqCovered - a.pyqCovered;
+      if (b.watchedHrs !== a.watchedHrs) return b.watchedHrs - a.watchedHrs;
+    }
+    return a.code.localeCompare(b.code);
+  });
+
+  const totalLectureHrs = rows.reduce((acc, r) => acc + r.lectureHrs, 0);
+  const totalWatchedHrs = rows.reduce((acc, r) => acc + r.watchedHrs, 0);
+  const totalLeftHrs = Math.max(0, totalLectureHrs - totalWatchedHrs);
+  const totalPyqIndexed = rows.reduce((acc, r) => acc + r.pyqTotal, 0);
+  const totalPyqCovered = rows.reduce((acc, r) => acc + r.pyqCovered, 0);
+  const totalEra2017 = rows.reduce((acc, r) => acc + r.eraTotal, 0);
+  const totalEra2017Covered = rows.reduce((acc, r) => acc + r.eraCovered, 0);
+  const startedCount = rows.filter((r) => r.isActive).length;
+  const overallHasHours = totalLectureHrs > 0;
+  const overallPortionPct = overallHasHours ? Math.min(100, Math.round((totalWatchedHrs / totalLectureHrs) * 100)) : 0;
+  const overallLeftPct = Math.max(0, 100 - overallPortionPct);
+  const overallPyqPct = totalPyqIndexed > 0 ? ((totalPyqCovered / totalPyqIndexed) * 100).toFixed(1) : '0.0';
+
+  return {
+    rows,
+    totalCount: rows.length,
+    startedCount,
+    totalLectureHrs,
+    totalWatchedHrs,
+    totalLeftHrs,
+    overallHasHours,
+    overallPortionPct,
+    overallLeftPct,
+    totalPyqIndexed,
+    totalPyqCovered,
+    overallPyqPct,
+    totalEra2017,
+    totalEra2017Covered
+  };
+}
+
+function fmtHrs(n) {
+  return Number.isInteger(n) ? `${n}h` : `${n.toFixed(1)}h`;
+}
+
 export function renderTabRevisions(container, ctx) {
   const { state, onOpenTopicInQA, onOpenPyqInQA } = ctx;
   const todayIso = getTodayISO();
   const topics = computeTopicSchedule(state.data, todayIso);
+  const sp = computeSubjectsProgress(state.data);
   const duePyqRetries = getDuePyqRetries(state.data.pyqHits || [], todayIso);
   const dueWrongCount = duePyqRetries.filter((x) => x.status === 'Wrong').length;
   const dueGuessCount = duePyqRetries.filter((x) => x.status === 'Guessed').length;
@@ -167,6 +277,60 @@ export function renderTabRevisions(container, ctx) {
         <div class="metric-note">upcoming ${upcomingCount}</div>
       </div>
     </div>
+
+    <!-- Collapsible Subjects Progress & PYQ/PYT Coverage (All 18 Subjects) -->
+    <section class="section" id="subjects-progress-section">
+      <div class="card card-tight sp-card">
+        <div class="sp-overall">
+          <div class="sp-overall-head">
+            <span class="sp-overall-title">Overall Portion &amp; PYQ Coverage</span>
+            <span class="count-chip info">${sp.startedCount}/${sp.totalCount} active</span>
+          </div>
+          <div class="progress-track sp-track">
+            <div class="progress-fill ${sp.overallPortionPct >= 70 ? 'success' : ''}" style="width:${sp.overallHasHours ? sp.overallPortionPct : Math.min(100, parseFloat(sp.overallPyqPct) || 0)}%"></div>
+          </div>
+          <div class="sp-overall-stats mono">
+            <span>${sp.overallHasHours
+              ? `<strong>${fmtHrs(sp.totalWatchedHrs)}</strong> / ${fmtHrs(sp.totalLectureHrs)} (${sp.overallPortionPct}% done · ${sp.overallLeftPct}% left)`
+              : `Portion hrs: <strong>Pull Live</strong>`
+            }</span>
+            <span>PYQs <strong>${sp.totalPyqCovered}/${sp.totalPyqIndexed}</strong> (${sp.overallPyqPct}%)${sp.totalEra2017 > 0 ? ` · 2017+ ${sp.totalEra2017Covered}/${sp.totalEra2017}` : ''}</span>
+          </div>
+        </div>
+
+        <details id="subjects-progress-details" ${subjectsProgressExpanded ? 'open' : ''}>
+          <summary class="collapse-summary sp-toggle-summary">
+            <span>Subjects Progress &amp; PYQ/PYT Coverage</span>
+            <span class="count-chip accent">All ${sp.totalCount}</span>
+          </summary>
+          <div class="sp-list">
+            ${sp.rows.map((r) => `
+              <div class="sp-row ${r.isActive ? 'is-active' : 'is-unstarted'}">
+                <div class="sp-row-top">
+                  <div class="sp-row-code-wrap">
+                    <span class="tag-pill ${r.isActive ? 'due' : 'pending'}">${escapeHtml(r.code)}</span>
+                    ${r.isActive
+                      ? `<span class="xsmall text-success fw-600">${r.hasHours ? `${r.portionPct}% done` : `${r.topicsCount} topic${r.topicsCount === 1 ? '' : 's'}`}</span>`
+                      : `<span class="xsmall muted">Unstarted</span>`}
+                  </div>
+                  <span class="mono xsmall secondary">${r.hasHours
+                    ? `${fmtHrs(r.watchedHrs)} / ${fmtHrs(r.lectureHrs)} · ${fmtHrs(r.leftHrs)} left`
+                    : `${r.pyqTotal > 0 ? `${r.pyqCovered}/${r.pyqTotal} PYQs` : '—'}`}</span>
+                </div>
+                <div class="progress-track sp-row-track">
+                  <div class="progress-fill ${r.barPct >= 75 ? 'success' : ''}" style="width:${r.barPct}%"></div>
+                </div>
+                <div class="sp-row-meta mono xsmall">
+                  <span>${r.hasHours ? `${r.portionPct}% cov · ${r.portionLeftPct}% left` : `Hrs pending Sheet sync`}</span>
+                  <span>${r.pyqTotal > 0 ? `${r.pyqCovered}/${r.pyqTotal} PYQs · ${escapeHtml(r.pyqPctStr)}` : '0 PYQs indexed'}</span>
+                  ${r.eraTotal > 0 ? `<span class="text-accent">2017+ Era: ${r.eraCovered}/${r.eraTotal}</span>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </details>
+      </div>
+    </section>
 
     ${duePyqRetries.length > 0 ? `
       <section class="section" id="due-pyq-retries-strip">
@@ -249,6 +413,11 @@ export function renderTabRevisions(container, ctx) {
       </section>
     `).join('')}
   `;
+
+  const spDet = container.querySelector('#subjects-progress-details');
+  if (spDet) {
+    spDet.addEventListener('toggle', () => { subjectsProgressExpanded = spDet.open; });
+  }
 
   container.querySelectorAll('[data-open-qa]').forEach((btn) => {
     btn.addEventListener('click', () => {
