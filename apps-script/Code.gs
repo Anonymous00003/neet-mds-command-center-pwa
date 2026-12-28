@@ -12,7 +12,9 @@
  * - NEET_MDS_PYQ_Master (1):
  *     * PYQ_INDEX cols M-R (13..18) and PYQ_SUMMARY are strictly READ-ONLY.
  *     * PYQ_HITS col M ("Checked? (Y)") and formula col N ("key") are NEVER touched.
- *     * Status tracking writes ONLY to NEW col O (15, header "Suggested_Status").
+ *     * PYQ Quiz & Smart Retry reads O:AF (15..32) and writes ONLY Z:AF
+ *       (Attempt_Status, Wrong_Count, Guess_Count, Interval_Days, Last_Attempted,
+ *        Next_Due_Date, Suggested_Status) matched by PDF_Name + PDF_Page + Q_No.
  * - NEET_MDS_Skeleton_Master:
  *     * Exact 9-col layout (A-I) on NOTE_COVERAGE and all 18 subject tabs.
  *     * Preserves Revision_Status if != "Not Started".
@@ -41,9 +43,28 @@ const SUBJECT_CODES = [
 
 // Hard safety guards (1-indexed column numbers)
 const PYQ_INDEX_PROTECTED_COLS = [13, 14, 15, 16, 17, 18]; // M..R formulas
-const PYQ_HITS_CHECKED_COL = 13;        // M: Checked? (Y) — NEVER overwrite
-const PYQ_HITS_KEY_FORMULA_COL = 14;    // N: key formula — NEVER overwrite
-const PYQ_HITS_SUGGESTED_STATUS_COL = 15; // O: NEW Suggested_Status col
+const PYQ_HITS_CHECKED_COL = 13;          // M: Checked? (Y) — NEVER overwrite
+const PYQ_HITS_KEY_FORMULA_COL = 14;      // N: key formula — NEVER overwrite
+const PYQ_HITS_QUIZ_COLS = {
+  MATCH_TYPE: 15,       // O
+  PDF_NAME: 16,         // P
+  PDF_PAGE: 17,         // Q
+  Q_NO: 18,             // R
+  YEAR: 19,             // S
+  MATCHED_SUBJECT: 20,  // T
+  MATCHED_TOPIC: 21,    // U
+  QUESTION_STEM: 22,    // V
+  OPTIONS_ABCD: 23,     // W
+  CORRECT_ANSWER: 24,   // X
+  EXPLANATION_HOOK: 25, // Y
+  ATTEMPT_STATUS: 26,   // Z
+  WRONG_COUNT: 27,      // AA
+  GUESS_COUNT: 28,      // AB
+  INTERVAL_DAYS: 29,    // AC
+  LAST_ATTEMPTED: 30,   // AD
+  NEXT_DUE_DATE: 31,    // AE
+  SUGGESTED_STATUS: 32  // AF
+};
 const LOG_HEADER_ROW = 4;
 const LOG_MAX_TRACKED_ROW = 1000;
 const PYQ_HEADER_ROW = 5;
@@ -52,7 +73,7 @@ function doGet() {
   return jsonOut({
     ok: true,
     service: 'NEET MDS 2027 Revision PWA Backend',
-    version: '1.3.0-revision',
+    version: '1.4.0-pyq-quiz',
     defaultDryRun: true,
     schemasVerified: '2026-12-28'
   });
@@ -532,31 +553,85 @@ function pullSnapshot_(ids) {
     });
   }
 
-  // 5c) PYQ Master — PYQ_HITS (Header Row 5, A-O; col M Checked? (Y), col N key FORMULA, col O NEW Suggested_Status)
-  // Empty NONE placeholder rows are counted into pyqSummary[subj].pendingPlaceholders instead of sent as blank cards.
+  // 5c) PYQ Master — PYQ_HITS (Header Row 5, A-AF; col M Checked? (Y), col N key FORMULA, cols O-AF Quiz & Smart Retry)
+  // Empty NONE placeholder rows without quiz content are counted into pendingPlaceholders instead of sent as blank cards.
   const pyqHits = [];
   const hitsSh = pyqSs.getSheetByName('PYQ_HITS');
   if (hitsSh && hitsSh.getLastRow() > PYQ_HEADER_ROW) {
-    const maxCol = Math.max(15, hitsSh.getLastColumn());
-    const vals = hitsSh.getRange(PYQ_HEADER_ROW + 1, 1, hitsSh.getLastRow() - PYQ_HEADER_ROW, Math.min(maxCol, 15)).getDisplayValues();
+    const readCols = Math.min(Math.max(32, hitsSh.getLastColumn()), 40);
+    const headerRow = hitsSh.getRange(PYQ_HEADER_ROW, 1, 1, readCols).getDisplayValues()[0].map(function(h) {
+      return String(h || '').trim().toLowerCase();
+    });
+    function colIdx_(name, fallback1Based) {
+      const i = headerRow.indexOf(name.toLowerCase());
+      return i >= 0 ? i : (fallback1Based - 1);
+    }
+    const cMatchType = colIdx_('Match_Type', PYQ_HITS_QUIZ_COLS.MATCH_TYPE);
+    const cPdfName = colIdx_('PDF_Name', PYQ_HITS_QUIZ_COLS.PDF_NAME);
+    const cPdfPage = colIdx_('PDF_Page', PYQ_HITS_QUIZ_COLS.PDF_PAGE);
+    const cQNo = colIdx_('Q_No', PYQ_HITS_QUIZ_COLS.Q_NO);
+    const cYear = colIdx_('Year', PYQ_HITS_QUIZ_COLS.YEAR);
+    const cMatchedSubj = colIdx_('Matched_Subject', PYQ_HITS_QUIZ_COLS.MATCHED_SUBJECT);
+    const cMatchedTopic = colIdx_('Matched_Topic', PYQ_HITS_QUIZ_COLS.MATCHED_TOPIC);
+    const cStem = colIdx_('Question_Stem', PYQ_HITS_QUIZ_COLS.QUESTION_STEM);
+    const cOptions = colIdx_('Options_ABCD', PYQ_HITS_QUIZ_COLS.OPTIONS_ABCD);
+    const cCorrect = colIdx_('Correct_Answer', PYQ_HITS_QUIZ_COLS.CORRECT_ANSWER);
+    const cHook = colIdx_('Explanation_Hook', PYQ_HITS_QUIZ_COLS.EXPLANATION_HOOK);
+    const cAttempt = colIdx_('Attempt_Status', PYQ_HITS_QUIZ_COLS.ATTEMPT_STATUS);
+    const cWrong = colIdx_('Wrong_Count', PYQ_HITS_QUIZ_COLS.WRONG_COUNT);
+    const cGuess = colIdx_('Guess_Count', PYQ_HITS_QUIZ_COLS.GUESS_COUNT);
+    const cInterval = colIdx_('Interval_Days', PYQ_HITS_QUIZ_COLS.INTERVAL_DAYS);
+    const cLastAttempted = colIdx_('Last_Attempted', PYQ_HITS_QUIZ_COLS.LAST_ATTEMPTED);
+    const cNextDue = colIdx_('Next_Due_Date', PYQ_HITS_QUIZ_COLS.NEXT_DUE_DATE);
+    const cSuggested = colIdx_('Suggested_Status', PYQ_HITS_QUIZ_COLS.SUGGESTED_STATUS);
+
+    const vals = hitsSh.getRange(PYQ_HEADER_ROW + 1, 1, hitsSh.getLastRow() - PYQ_HEADER_ROW, readCols).getDisplayValues();
     vals.forEach(function(r) {
-      const subj = String(r[0] || '').trim();
+      const legacySubj = String(r[0] || '').trim();
+      const matchedSubj = String(r[cMatchedSubj] || '').trim();
+      const subj = matchedSubj || legacySubj;
       if (!subj) return;
-      const topic = String(r[1] || '').trim();
+
+      const legacyTopic = String(r[1] || '').trim();
+      const matchedTopic = String(r[cMatchedTopic] || '').trim();
+      const topic = matchedTopic || legacyTopic;
       const notesPage = String(r[2] || '').trim();
-      const pyqYear = String(r[4] || '').trim();
-      const pyqQNo = String(r[5] || '').trim();
-      const pyqFilePage = String(r[6] || '').trim();
+
+      const legacyYear = String(r[4] || '').trim();
+      const quizYear = String(r[cYear] || '').trim();
+      const pyqYear = quizYear || legacyYear;
+
+      const legacyQNo = String(r[5] || '').trim();
+      const quizQNo = String(r[cQNo] || '').trim();
+      const pyqQNo = quizQNo || legacyQNo;
+
+      const legacyFilePage = String(r[6] || '').trim();
+      const quizPdfPage = String(r[cPdfPage] || '').trim();
+      const pyqFilePage = quizPdfPage || legacyFilePage;
+
+      const pdfName = String(r[cPdfName] || '').trim();
+      const rawMatchType = String(r[cMatchType] || '').trim();
       const rawAsked = String(r[7] || '').trim();
+      const quizStem = String(r[cStem] || '').trim();
       const whatNotesSay = String(r[8] || '').trim();
       const checkedY = String(r[12] || '').trim();
-      const suggestedStatus = String(r[14] || 'Suggested').trim() || 'Suggested'; // col O
+      const optionsABCD = String(r[cOptions] || '').trim();
+      const quizCorrect = String(r[cCorrect] || '').trim();
+      const explanationHook = String(r[cHook] || '').trim();
+      const attemptStatus = String(r[cAttempt] || '').trim();
+      const wrongCount = parseInt(String(r[cWrong] || '0'), 10) || 0;
+      const guessCount = parseInt(String(r[cGuess] || '0'), 10) || 0;
+      const intervalDays = parseInt(String(r[cInterval] || '0'), 10) || 0;
+      const lastAttempted = normalizeSheetDate_(r[cLastAttempted]);
+      const nextDueDate = normalizeSheetDate_(r[cNextDue]);
+      const suggestedStatus = String(r[cSuggested] || 'Suggested').trim() || 'Suggested';
 
       const joined = (pyqYear && pyqQNo && pyqQNo !== 'NONE') ? (pyqIndexMap[pyqYear + '|' + pyqQNo] || null) : null;
-      const stem = (joined && joined.stem) || rawAsked;
-      const hasContent = Boolean(stem && pyqQNo && pyqQNo !== 'NONE');
+      const stem = quizStem || (joined && joined.stem) || rawAsked;
+      const hasQuizContent = Boolean((stem || optionsABCD || pdfName) && pyqQNo && pyqQNo !== 'NONE');
+      const isIndirect = /indirect|pending|not\s*taught|cross/i.test(rawMatchType);
 
-      if (!hasContent) {
+      if (!hasQuizContent && !isIndirect) {
         if (!pyqSummary[subj]) {
           pyqSummary[subj] = { subject: subj, total: 0, covered: 0, notYet: 0, coveragePct: '0.0%', aiGuess: 0, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: '', era2017Total: 0, era2017Covered: 0, pendingPlaceholders: 0 };
         }
@@ -564,32 +639,51 @@ function pullSnapshot_(ids) {
         return;
       }
 
+      const matchType = rawMatchType ? (isIndirect ? 'INDIRECT' : 'DIRECT') : 'DIRECT';
+      const matchKey = pdfName ? (pdfName + '|' + pyqFilePage + '|' + pyqQNo) : '';
       const compositeKey = subj + '|' + (pyqFilePage || notesPage) + '|' + pyqYear + '|' + pyqQNo;
       const eraScore = joined ? joined.eraScore : (pyqYear.match(/202\d|201[7-9]/) ? 4 : 2);
+      const correctAnswer = quizCorrect || (joined ? joined.correct : '');
+      const hook = explanationHook || (joined && joined.buzzTrap) || whatNotesSay;
+
       pyqHits.push({
+        matchKey: matchKey,
         compositeKey: compositeKey,
+        matchType: matchType,
+        pdfName: pdfName,
+        pdfPage: pyqFilePage,
+        qNo: pyqQNo,
+        year: pyqYear || 'N/A',
         subject: subj,
         topic: topic,
+        matchedSubject: matchedSubj || legacySubj,
+        matchedTopic: matchedTopic || legacyTopic,
         notesPage: notesPage,
         s1QNo: String(r[3] || '').trim(),
-        year: pyqYear || 'N/A',
-        qNo: pyqQNo,
-        pdfPage: pyqFilePage,
+        questionStem: stem,
         stem: stem,
+        optionsABCD: optionsABCD,
+        options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
+        correctAnswer: correctAnswer,
+        correct: correctAnswer,
+        explanationHook: hook,
+        buzzTrap: hook,
         whatNotesSay: whatNotesSay,
-        matchType: String(r[9] || ''),
         matchedIn: String(r[10] || ''),
         yearsAsked: String(r[11] || ''),
         checkedY: checkedY,
-        readyState: 'READY',
+        attemptStatus: attemptStatus,
+        wrongCount: wrongCount,
+        guessCount: guessCount,
+        intervalDays: intervalDays,
+        lastAttempted: lastAttempted,
+        nextDueDate: nextDueDate,
+        suggestedStatus: suggestedStatus,
+        readyState: matchType === 'INDIRECT' ? 'PENDING' : 'READY',
         eraScore: eraScore,
         importance: joined ? joined.importance : '',
         priority: eraScore >= 4 ? 'HIGH' : 'MED',
-        suggestedStatus: suggestedStatus,
-        options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
-        correct: joined ? joined.correct : '',
-        answerSource: joined ? joined.answerSource : 'PYQ_HITS',
-        buzzTrap: (joined && joined.buzzTrap) || whatNotesSay
+        answerSource: quizCorrect ? 'PYQ_HITS' : (joined ? joined.answerSource : 'PYQ_HITS')
       });
     });
   }
@@ -630,7 +724,7 @@ function pullSnapshot_(ids) {
     endSummaries: endSummaries,
     pyqHits: pyqHits,
     pyqSummary: pyqSummary,
-    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs (Is_Volatile + Mastered), END_SUMMARY, and PYQ_SUMMARY.'
+    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs (Is_Volatile + Mastered), END_SUMMARY, PYQ_HITS (O:AF), and PYQ_SUMMARY.'
   };
 }
 
@@ -711,7 +805,10 @@ function batchSync_(ids, body) {
             upsertSkeletonStatus_(skelSs, item.payload);
             break;
           case 'PYQ_STATUS':
-            upsertPyqHitStatusColO_(pyqSs, item.payload);
+            upsertPyqHitStatusColAF_(pyqSs, item.payload);
+            break;
+          case 'PYQ_QUIZ_ATTEMPT':
+            upsertPyqQuizAttempt_(pyqSs, item.payload);
             break;
           case 'SKELETON_UPSERT_BATCH':
             upsertSkeletonBatchAndDoc_(skelSs, ids, item.payload);
@@ -861,35 +958,121 @@ function upsertSkeletonStatus_(skelSs, p) {
   }
 }
 
-function upsertPyqHitStatusColO_(pyqSs, p) {
+function findPyqHitsHeaderCols_(sh) {
+  const readCols = Math.min(Math.max(32, sh.getLastColumn()), 40);
+  const headerRow = sh.getRange(PYQ_HEADER_ROW, 1, 1, readCols).getDisplayValues()[0].map(function(h) {
+    return String(h || '').trim().toLowerCase();
+  });
+  function idx(name, fallback1Based) {
+    const i = headerRow.indexOf(name.toLowerCase());
+    return i >= 0 ? (i + 1) : fallback1Based; // 1-indexed
+  }
+  return {
+    readCols: readCols,
+    pdfName: idx('PDF_Name', PYQ_HITS_QUIZ_COLS.PDF_NAME),
+    pdfPage: idx('PDF_Page', PYQ_HITS_QUIZ_COLS.PDF_PAGE),
+    qNo: idx('Q_No', PYQ_HITS_QUIZ_COLS.Q_NO),
+    attemptStatus: idx('Attempt_Status', PYQ_HITS_QUIZ_COLS.ATTEMPT_STATUS),
+    wrongCount: idx('Wrong_Count', PYQ_HITS_QUIZ_COLS.WRONG_COUNT),
+    guessCount: idx('Guess_Count', PYQ_HITS_QUIZ_COLS.GUESS_COUNT),
+    intervalDays: idx('Interval_Days', PYQ_HITS_QUIZ_COLS.INTERVAL_DAYS),
+    lastAttempted: idx('Last_Attempted', PYQ_HITS_QUIZ_COLS.LAST_ATTEMPTED),
+    nextDueDate: idx('Next_Due_Date', PYQ_HITS_QUIZ_COLS.NEXT_DUE_DATE),
+    suggestedStatus: idx('Suggested_Status', PYQ_HITS_QUIZ_COLS.SUGGESTED_STATUS)
+  };
+}
+
+function normKeyPart_(v) {
+  return String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function findPyqHitsRowByMatchOrComposite_(sh, cols, p) {
+  const lastRow = sh.getLastRow();
+  if (lastRow <= PYQ_HEADER_ROW) return -1;
+  const vals = sh.getRange(PYQ_HEADER_ROW + 1, 1, lastRow - PYQ_HEADER_ROW, cols.readCols).getDisplayValues();
+  const targetPdf = normKeyPart_(p.pdfName);
+  const targetPage = normKeyPart_(p.pdfPage).replace(/^p\./, '');
+  const targetQ = normKeyPart_(p.qNo).replace(/^q/, '');
+
+  // Primary match: PDF_Name + PDF_Page + Q_No
+  if (targetPdf && targetQ) {
+    for (let i = 0; i < vals.length; i++) {
+      const rPdf = normKeyPart_(vals[i][cols.pdfName - 1]);
+      const rPage = normKeyPart_(vals[i][cols.pdfPage - 1]).replace(/^p\./, '');
+      const rQ = normKeyPart_(vals[i][cols.qNo - 1]).replace(/^q/, '');
+      if (rPdf === targetPdf && rPage === targetPage && rQ === targetQ) {
+        return PYQ_HEADER_ROW + 1 + i;
+      }
+    }
+  }
+
+  // Fallback match for legacy rows without PDF_Name: compositeKey
+  if (p.compositeKey) {
+    for (let i = 0; i < vals.length; i++) {
+      const subj = String(vals[i][0] || '').trim();
+      const nPage = String(vals[i][2] || '').trim();
+      const yr = String(vals[i][4] || '').trim();
+      const qNo = String(vals[i][5] || '').trim();
+      const fPage = String(vals[i][6] || '').trim();
+      const key = subj + '|' + (fPage || nPage) + '|' + yr + '|' + qNo;
+      const altKey = subj + '|' + nPage + '|' + yr + '|' + qNo;
+      if (key === p.compositeKey || altKey === p.compositeKey) {
+        return PYQ_HEADER_ROW + 1 + i;
+      }
+    }
+  }
+  return -1;
+}
+
+function upsertPyqQuizAttempt_(pyqSs, p) {
   const sh = pyqSs.getSheetByName('PYQ_HITS');
   if (!sh) throw new Error('PYQ_HITS tab missing.');
 
-  // Ensure NEW header O5 = "Suggested_Status" without EVER touching col M (13) or formula col N (14)
-  const curHeaderO = String(sh.getRange(PYQ_HEADER_ROW, PYQ_HITS_SUGGESTED_STATUS_COL).getValue() || '').trim();
-  if (!curHeaderO) {
-    sh.getRange(PYQ_HEADER_ROW, PYQ_HITS_SUGGESTED_STATUS_COL).setValue('Suggested_Status');
+  const cols = findPyqHitsHeaderCols_(sh);
+  const targetRow = findPyqHitsRowByMatchOrComposite_(sh, cols, p);
+  if (targetRow < 0) {
+    throw new Error('PYQ_HITS row not found for PDF_Name=' + (p.pdfName || '') + ' p.' + (p.pdfPage || '') + ' Q' + (p.qNo || ''));
   }
 
-  const lastRow = sh.getLastRow();
-  if (lastRow <= PYQ_HEADER_ROW) return;
-  const vals = sh.getRange(PYQ_HEADER_ROW + 1, 1, lastRow - PYQ_HEADER_ROW, 7).getDisplayValues();
-  // Match by composite key: Subject + (PYQ file page OR Notes page) + PYQ year + PYQ qNo
-  for (let i = 0; i < vals.length; i++) {
-    const subj = String(vals[i][0]).trim();
-    const nPage = String(vals[i][2]).trim();
-    const yr = String(vals[i][4]).trim();
-    const qNo = String(vals[i][5]).trim();
-    const fPage = String(vals[i][6]).trim();
-    const key = subj + '|' + (fPage || nPage) + '|' + yr + '|' + qNo;
-    const altKey = subj + '|' + nPage + '|' + yr + '|' + qNo;
-    if (key === p.compositeKey || altKey === p.compositeKey) {
-      // Write ONLY to NEW col O (15); NEVER overwrite col M (Checked? (Y)) or col N (key formula)
-      sh.getRange(PYQ_HEADER_ROW + 1 + i, PYQ_HITS_SUGGESTED_STATUS_COL).setValue(p.suggestedStatus);
-      return;
-    }
+  // Safety guard: NEVER touch cols M (13), N (14), or O:Y (15..25)
+  const writePairs = [
+    [cols.attemptStatus, p.attemptStatus || ''],
+    [cols.wrongCount, Number(p.wrongCount) || 0],
+    [cols.guessCount, Number(p.guessCount) || 0],
+    [cols.intervalDays, Number(p.intervalDays) || 0],
+    [cols.lastAttempted, p.lastAttempted || ''],
+    [cols.nextDueDate, p.nextDueDate || '']
+  ];
+  if (p.suggestedStatus) {
+    writePairs.push([cols.suggestedStatus, p.suggestedStatus]);
   }
-  throw new Error('PYQ_HITS row not found for compositeKey: ' + p.compositeKey);
+  writePairs.forEach(function(pair) {
+    if (pair[0] <= 25) {
+      throw new Error('Blocked unsafe write to protected PYQ_HITS col ' + pair[0]);
+    }
+    sh.getRange(targetRow, pair[0]).setValue(pair[1]);
+  });
+}
+
+function upsertPyqHitStatusColAF_(pyqSs, p) {
+  const sh = pyqSs.getSheetByName('PYQ_HITS');
+  if (!sh) throw new Error('PYQ_HITS tab missing.');
+
+  const cols = findPyqHitsHeaderCols_(sh);
+  // Ensure header AF5 = "Suggested_Status" without EVER touching col M (13), N (14), or O:AE (15..31)
+  const curHeader = String(sh.getRange(PYQ_HEADER_ROW, cols.suggestedStatus).getValue() || '').trim();
+  if (!curHeader) {
+    sh.getRange(PYQ_HEADER_ROW, cols.suggestedStatus).setValue('Suggested_Status');
+  }
+
+  const targetRow = findPyqHitsRowByMatchOrComposite_(sh, cols, p);
+  if (targetRow < 0) {
+    throw new Error('PYQ_HITS row not found for compositeKey: ' + p.compositeKey);
+  }
+  if (cols.suggestedStatus <= 25) {
+    throw new Error('Blocked unsafe write to protected PYQ_HITS col ' + cols.suggestedStatus);
+  }
+  sh.getRange(targetRow, cols.suggestedStatus).setValue(p.suggestedStatus);
 }
 
 function upsertSkeletonBatchAndDoc_(skelSs, ids, payload) {

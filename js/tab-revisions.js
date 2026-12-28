@@ -7,14 +7,7 @@
 
 import { PLANNER_DEFAULTS, addDaysISO } from './config.js';
 import { escapeHtml } from './sync.js';
-
-function getTodayISO() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
+import { getDuePyqRetries, pyqHitKey, formatPyqRefLabel, getTodayISO } from './pyq-utils.js';
 
 function daysBetween(aIso, bIso) {
   if (!aIso || !bIso) return 9999;
@@ -131,9 +124,12 @@ export function computeTopicSchedule(data, todayIso) {
 }
 
 export function renderTabRevisions(container, ctx) {
-  const { state, onOpenTopicInQA } = ctx;
+  const { state, onOpenTopicInQA, onOpenPyqInQA } = ctx;
   const todayIso = getTodayISO();
   const topics = computeTopicSchedule(state.data, todayIso);
+  const duePyqRetries = getDuePyqRetries(state.data.pyqHits || [], todayIso);
+  const dueWrongCount = duePyqRetries.filter((x) => x.status === 'Wrong').length;
+  const dueGuessCount = duePyqRetries.filter((x) => x.status === 'Guessed').length;
 
   const overdueCount = topics.filter((t) => t.bucket === 'overdue').length;
   const todayCount = topics.filter((t) => t.bucket === 'today').length;
@@ -149,28 +145,64 @@ export function renderTabRevisions(container, ctx) {
     <div class="page-header">
       <div>
         <h1 class="page-title">Revisions</h1>
-        <p class="page-subtitle">Tap any topic to start active recall</p>
+        <p class="page-subtitle">Tap any topic or due PYQ to recall</p>
       </div>
-      <span class="count-chip ${overdueCount > 0 ? 'danger' : 'success'}">${topics.length} topics</span>
+      <span class="count-chip ${overdueCount + duePyqRetries.length > 0 ? 'danger' : 'success'}">${topics.length} topics</span>
     </div>
 
     <div class="hero-metrics">
       <div class="metric-box">
         <span class="metric-label">Overdue</span>
         <div class="metric-val ${overdueCount > 0 ? 'text-danger' : 'text-success'}">${overdueCount}</div>
-        <div class="metric-note">revise first</div>
+        <div class="metric-note">topics</div>
+      </div>
+      <div class="metric-box">
+        <span class="metric-label">PYQ Retry</span>
+        <div class="metric-val ${duePyqRetries.length > 0 ? 'text-danger' : 'text-success'}">${duePyqRetries.length}</div>
+        <div class="metric-note">${dueWrongCount}W · ${dueGuessCount}G</div>
       </div>
       <div class="metric-box">
         <span class="metric-label">Today</span>
         <div class="metric-val text-accent">${todayCount}</div>
-        <div class="metric-note">due today</div>
-      </div>
-      <div class="metric-box">
-        <span class="metric-label">Upcoming</span>
-        <div class="metric-val text-info">${upcomingCount}</div>
-        <div class="metric-note">scheduled</div>
+        <div class="metric-note">upcoming ${upcomingCount}</div>
       </div>
     </div>
+
+    ${duePyqRetries.length > 0 ? `
+      <section class="section" id="due-pyq-retries-strip">
+        <div class="section-header">
+          <h2 class="section-title">Due PYQ Retries</h2>
+          <span class="count-chip danger">${dueWrongCount > 0 ? `${dueWrongCount} wrong` : ''}${dueWrongCount > 0 && dueGuessCount > 0 ? ' · ' : ''}${dueGuessCount > 0 ? `${dueGuessCount} guessed` : ''}</span>
+        </div>
+        <div class="pyq-retry-strip">
+          ${duePyqRetries.map(({ hit, status, delta }) => {
+            const pk = pyqHitKey(hit);
+            const subj = hit.matchedSubject || hit.subject || '';
+            const topic = hit.matchedTopic || hit.topic || '';
+            const dueLbl = delta < 0 ? `${Math.abs(delta)}d overdue` : 'Due today';
+            const countLbl = status === 'Wrong'
+              ? `Wrong ×${Number(hit.wrongCount) || 1}`
+              : `Guessed ×${Number(hit.guessCount) || 1}`;
+            const stem = String(hit.questionStem || hit.stem || '').trim();
+            return `
+              <button type="button" class="pyq-retry-card status-${status.toLowerCase()}" data-open-pyq="${escapeHtml(subj)}||${escapeHtml(topic)}||${escapeHtml(pk)}">
+                <div class="pyq-retry-top">
+                  <span class="tag-pill ${status === 'Wrong' ? 'overdue' : 'late'}">${escapeHtml(status)}</span>
+                  <span class="mono xsmall muted">${escapeHtml(dueLbl)}</span>
+                </div>
+                <div class="pyq-retry-ref mono">${escapeHtml(formatPyqRefLabel(hit))}</div>
+                <div class="pyq-retry-stem">${escapeHtml(stem.length > 96 ? `${stem.slice(0, 96)}…` : stem)}</div>
+                <div class="pyq-retry-meta">
+                  <span class="tag-pill">${escapeHtml(subj)}</span>
+                  <span class="pyq-retry-topic">${escapeHtml(topic.replace(/_/g, ' '))}</span>
+                  <span class="mono xsmall muted">${escapeHtml(countLbl)} · ${Number(hit.intervalDays) || 0}d</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    ` : ''}
 
     ${topics.length === 0 ? `
       <div class="card empty-state">No topics cached yet. Tap <strong>Pull Live</strong> in the top bar.</div>
@@ -222,6 +254,14 @@ export function renderTabRevisions(container, ctx) {
     btn.addEventListener('click', () => {
       const [subject, topic] = btn.dataset.openQa.split('||');
       onOpenTopicInQA(subject, topic);
+    });
+  });
+
+  container.querySelectorAll('[data-open-pyq]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [subject, topic, pk] = btn.dataset.openPyq.split('||');
+      if (onOpenPyqInQA) onOpenPyqInQA(subject, topic, pk);
+      else onOpenTopicInQA(subject, topic);
     });
   });
 }

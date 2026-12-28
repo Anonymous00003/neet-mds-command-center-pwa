@@ -17,8 +17,9 @@ export const WORKSPACE_CONFIG = {
   pyqSheetUrl: 'https://docs.google.com/spreadsheets/d/1LKfwV17b8g81JWuCEwNWHH5JAHJ_KCeQg9vudtQ_hO8/edit',
   pyqTabs: ['PYQ_INDEX', 'PYQ_HITS', 'PYQ_SUMMARY'],
   pyqProtectedFormulaCols: ['M', 'N', 'O', 'P', 'Q', 'R'],
-  pyqHitsProtectedCols: ['M (Checked? Y)', 'N (key formula)'],
-  pyqHitsStatusCol: 'O (Suggested_Status)',
+  pyqHitsProtectedCols: ['M (Checked? Y)', 'N (key formula)', 'O:Y (quiz metadata)'],
+  pyqHitsQuizCols: 'Z:AF (Attempt_Status, Wrong_Count, Guess_Count, Interval_Days, Last_Attempted, Next_Due_Date, Suggested_Status)',
+  pyqHitsStatusCol: 'AF (Suggested_Status)',
 
   skeletonSheetId: '1IPTBHweRyyOfuONI8ny6vtn0kN_cm_3cqU2Vu-HHJTk',
   skeletonSheetUrl: 'https://docs.google.com/spreadsheets/d/1IPTBHweRyyOfuONI8ny6vtn0kN_cm_3cqU2Vu-HHJTk/edit',

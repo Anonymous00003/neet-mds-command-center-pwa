@@ -1,9 +1,9 @@
 /* ==========================================================================
-   NEET MDS 2027 Revision PWA — Service Worker (v8)
+   NEET MDS 2027 Revision PWA — Service Worker (v9)
    Cache-first offline app shell; network-only for Apps Script / Sheets calls.
    ========================================================================== */
 
-const CACHE_NAME = 'neet-mds-2027-v8';
+const CACHE_NAME = 'neet-mds-2027-v9';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const APP_SHELL = [
   './css/styles.css',
   './js/config.js',
   './js/db.js',
+  './js/pyq-utils.js',
   './js/seed.js',
   './js/sync.js',
   './js/tab-revisions.js',

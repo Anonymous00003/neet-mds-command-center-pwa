@@ -9,12 +9,21 @@
 
 import { SUBJECT_CODES } from './config.js';
 import { escapeHtml, mdBoldToHtml } from './sync.js';
+import {
+  pyqHitKey, formatPyqRefLabel, isIndirectPyq, matchesSubjectTopic,
+  parseOptionsABCD, extractCorrectLetter, getTodayISO
+} from './pyq-utils.js';
 
 let selectedSubject = 'ORTHO';
 let selectedTopic = 'Growth_and_Development';
 let revealedBatches = new Set();
 let revealedSingle = new Set();
 let masteredExpanded = false;
+let directPyqExpanded = false;
+let indirectPyqExpanded = false;
+let pyqSelectedOption = new Map(); // pyqKey -> 'A'|'B'|'C'|'D'
+let pyqRevealed = new Set();       // pyqKey
+let focusedPyqKey = '';
 
 function rowKey(r) {
   return `${r.subject}|${r.topic}|${r.page}|${r.qNo}`;
@@ -30,21 +39,113 @@ export function isMasteredRow(r) {
   return Boolean(r.isMastered || /mastered/i.test(String(r.revisionStatus || '')));
 }
 
-export function setQASelection(subject, topic) {
+export function setQASelection(subject, topic, opts = {}) {
   if (subject) selectedSubject = subject;
   if (topic) selectedTopic = topic;
   revealedBatches.clear();
   revealedSingle.clear();
+  if (opts.openDirectPyq) {
+    directPyqExpanded = true;
+    focusedPyqKey = opts.focusPyqKey || '';
+  } else {
+    focusedPyqKey = '';
+  }
 }
 
 function getTopics(data, subject) {
   const fromCov = (data.noteCoverage || []).filter((c) => c.subject === subject).map((c) => c.topic);
   const fromRows = (data.skeletonRows || []).filter((r) => r.subject === subject).map((r) => r.topic);
-  return [...new Set([...fromCov, ...fromRows])];
+  const fromPyq = (data.pyqHits || [])
+    .filter((h) => String(h.matchedSubject || h.subject || '').trim().toUpperCase() === subject)
+    .map((h) => String(h.matchedTopic || h.topic || '').trim())
+    .filter(Boolean);
+  return [...new Set([...fromCov, ...fromRows, ...fromPyq])];
+}
+
+function renderPyqCard(hit, isIndirect, opts = {}) {
+  const pk = pyqHitKey(hit);
+  const refLabel = formatPyqRefLabel(hit);
+  const parsed = parseOptionsABCD(hit);
+  const chosen = pyqSelectedOption.get(pk) || '';
+  const correctLetter = extractCorrectLetter(hit);
+  const isRevealed = pyqRevealed.has(pk) || Boolean(chosen);
+  const todayIso = getTodayISO();
+  const isDue = (hit.attemptStatus === 'Wrong' || hit.attemptStatus === 'Guessed') && hit.nextDueDate && hit.nextDueDate <= todayIso;
+  const isFocused = Boolean(focusedPyqKey && focusedPyqKey === pk);
+  const status = String(hit.attemptStatus || '').trim();
+  const statusPillCls = status === 'Correct' ? 'done' : status === 'Wrong' ? 'overdue' : status === 'Guessed' ? 'late' : '';
+  const stem = hit.questionStem || hit.stem || '';
+  const hook = hit.explanationHook || hit.buzzTrap || '';
+  const ansText = hit.correctAnswer || hit.correct || '';
+
+  return `
+    <article class="pyq-quiz-card ${isIndirect ? 'is-indirect' : ''} ${isDue ? 'is-due' : ''} ${isFocused ? 'is-focused' : ''}" data-pyq-card="${escapeHtml(pk)}">
+      <div class="pyq-quiz-head">
+        <span class="pyq-ref-label mono">${escapeHtml(refLabel)}</span>
+        <div class="pyq-pill-row">
+          ${isIndirect ? `<span class="tag-pill pending">Not taught yet — watching across subjects</span>` : ''}
+          ${status ? `<span class="tag-pill ${statusPillCls}">${escapeHtml(status)}${hit.intervalDays ? ` · ${hit.intervalDays}d` : ''}</span>` : ''}
+          ${isDue ? `<span class="tag-pill overdue">Due</span>` : ''}
+        </div>
+      </div>
+
+      ${stem ? `<div class="qa-text pyq-stem">${mdBoldToHtml(stem)}</div>` : `<div class="small muted">Stem pending Sheet sync.</div>`}
+
+      ${parsed.entries.length > 0 ? `
+        <div class="pyq-opt-list">
+          ${parsed.entries.map((opt) => {
+            let cls = 'pyq-opt-btn';
+            if (isRevealed) {
+              if (correctLetter && opt.key === correctLetter) cls += ' is-correct';
+              else if (chosen && opt.key === chosen && opt.key !== correctLetter) cls += ' is-wrong';
+            } else if (chosen === opt.key) {
+              cls += ' is-picked';
+            }
+            return `
+              <button type="button" class="${cls}" data-pyq-pick="${escapeHtml(pk)}::${opt.key}">
+                <span class="pyq-opt-key">${opt.key}</span>
+                <span class="pyq-opt-text">${escapeHtml(opt.text)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : parsed.raw ? `
+        <div class="small secondary pyq-raw-opts">${mdBoldToHtml(parsed.raw)}</div>
+      ` : ''}
+
+      ${!isRevealed ? `
+        <button type="button" class="btn btn-sm btn-primary btn-block" style="margin-top:8px;" data-pyq-reveal="${escapeHtml(pk)}">
+          Reveal Answer
+        </button>
+      ` : `
+        <div class="qa-answer-box" style="margin-top:8px;">
+          <div class="qa-answer-label">
+            <span>Answer${ansText ? `: ${escapeHtml(ansText)}` : ''}</span>
+            <button type="button" class="btn btn-sm btn-ghost" style="min-height:24px;padding:1px 7px;font-size:11px;" data-pyq-hide="${escapeHtml(pk)}">Hide</button>
+          </div>
+          ${hook ? `<div class="qa-twist" style="margin-top:4px;border-top:none;padding-top:0;">${mdBoldToHtml(hook)}</div>` : ''}
+          ${(hit.wrongCount || hit.guessCount || hit.nextDueDate) ? `
+            <div class="pyq-stats-line xsmall muted mono">
+              <span>W:${Number(hit.wrongCount) || 0}</span>
+              <span>G:${Number(hit.guessCount) || 0}</span>
+              <span>Int:${Number(hit.intervalDays) || 0}d</span>
+              ${hit.nextDueDate ? `<span>Due:${escapeHtml(hit.nextDueDate)}</span>` : ''}
+            </div>
+          ` : ''}
+        </div>
+        <div class="anki-btn-row">
+          <button type="button" class="anki-btn mastered ${status === 'Correct' ? 'active' : ''}" data-pyq-rate="${escapeHtml(pk)}::Correct">✓ Correct</button>
+          <button type="button" class="anki-btn yellow ${status === 'Guessed' ? 'active' : ''}" data-pyq-rate="${escapeHtml(pk)}::Guessed">~ Guessed</button>
+          <button type="button" class="anki-btn red ${status === 'Wrong' ? 'active' : ''}" data-pyq-rate="${escapeHtml(pk)}::Wrong">✕ Wrong</button>
+        </div>
+      `}
+      ${opts.showIndirectMeta ? `<div class="xsmall muted" style="margin-top:6px;">Logged only when expanded · ${escapeHtml(hit.matchedSubject || hit.subject)} · ${escapeHtml((hit.matchedTopic || hit.topic || '').replace(/_/g, ' '))}</div>` : ''}
+    </article>
+  `;
 }
 
 export function renderTabQA(container, ctx) {
-  const { state, onRateRow } = ctx;
+  const { state, onRateRow, onRatePyq } = ctx;
   const data = state.data;
 
   const topics = getTopics(data, selectedSubject);
@@ -77,11 +178,18 @@ export function renderTabQA(container, ctx) {
 
   const forgotCount = needRecall.filter(isForgotRow).length;
 
+  // Match PYQ_HITS for selected Subject + Topic
+  const topicPyqs = (data.pyqHits || []).filter((h) => matchesSubjectTopic(h, selectedSubject, selectedTopic));
+  const directPyqs = topicPyqs.filter((h) => !isIndirectPyq(h));
+  const indirectPyqs = topicPyqs.filter(isIndirectPyq);
+  const todayIso = getTodayISO();
+  const directDueCount = directPyqs.filter((h) => (h.attemptStatus === 'Wrong' || h.attemptStatus === 'Guessed') && h.nextDueDate && h.nextDueDate <= todayIso).length;
+
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Q&amp;A Recall</h1>
-        <p class="page-subtitle">Anki mode · Tap to peek or Reveal 5A</p>
+        <p class="page-subtitle">Anki mode · 5Q-5A + PYQ Quiz</p>
       </div>
       <span class="count-chip ${forgotCount > 0 ? 'danger' : 'success'}">${needRecall.length} left</span>
     </div>
@@ -107,6 +215,7 @@ export function renderTabQA(container, ctx) {
           <span class="mono">Pages <strong>${escapeHtml(cov?.notesPages || '—')}</strong></span>
           <span>2017+ PYQ <strong class="mono text-accent">${escapeHtml(recent2017Pct)}</strong></span>
           <span>${mastered.length}/${ordered.length} mastered</span>
+          ${directPyqs.length > 0 ? `<span><strong>${directPyqs.length}</strong> Direct PYQs</span>` : ''}
         </div>
       </div>
 
@@ -117,7 +226,9 @@ export function renderTabQA(container, ctx) {
           <span class="count-chip accent">${needRecall.length} cards</span>
         </div>
 
-        ${needRecall.length === 0 ? `
+        ${ordered.length === 0 ? `
+          <div class="card empty-state">No Skeleton Q&amp;As in this topic yet — test yourself with the PYQs below.</div>
+        ` : needRecall.length === 0 ? `
           <div class="card empty-state text-success fw-600">All cards in this topic are Mastered! Skim Section B below anytime.</div>
         ` : batches.map((batch, bIdx) => {
           const bKey = `${selectedSubject}::${selectedTopic}::${bIdx}`;
@@ -221,6 +332,57 @@ export function renderTabQA(container, ctx) {
           </div>
         </details>
       </section>
+
+      <!-- SECTION C: TEST YOURSELF (PYQs) -->
+      <section class="section" id="qa-pyq-section">
+        <div class="section-header">
+          <h2 class="section-title">Test Yourself (PYQs)</h2>
+          <span class="count-chip ${directDueCount > 0 ? 'danger' : 'info'}">${directPyqs.length} ready${indirectPyqs.length ? ` · ${indirectPyqs.length} pending` : ''}</span>
+        </div>
+
+        <!-- Group 1: Direct PYQs (Ready) -->
+        <details class="card card-tight pyq-group" id="qa-pyq-direct-details" ${directPyqExpanded ? 'open' : ''}>
+          <summary class="collapse-summary">
+            <span>Direct PYQs (Ready)</span>
+            <span class="count-chip ${directDueCount > 0 ? 'danger' : 'success'}">${directPyqs.length}${directDueCount > 0 ? ` · ${directDueCount} due` : ''}</span>
+          </summary>
+          <div style="margin-top:10px;">
+            ${directPyqs.length === 0 ? `
+              <div class="small muted">No direct PYQs matched to this topic yet. Run <strong>Pull Live</strong> after indexing.</div>
+            ` : directPyqs.map((h) => renderPyqCard(h, false)).join('')}
+          </div>
+        </details>
+
+        <!-- Group 2: Indirect / Pending Watch (collapsed, excluded from active scoring until expanded) -->
+        <details class="card card-tight pyq-group" id="qa-pyq-indirect-details" style="margin-top:8px;" ${indirectPyqExpanded ? 'open' : ''}>
+          <summary class="collapse-summary">
+            <span>Indirect / Pending Watch</span>
+            <span class="count-chip">${indirectPyqs.length}</span>
+          </summary>
+          <div style="margin-top:10px;">
+            ${indirectPyqs.length === 0 ? `
+              <div class="small muted">No indirect / pending cross-subject PYQs for this topic.</div>
+            ` : `
+              <div class="xsmall muted" style="margin-bottom:8px;">
+                Not taught yet — watching across subjects. Excluded from active scoring unless you expand and rate.
+              </div>
+              <div class="pyq-indirect-list">
+                ${indirectPyqs.map((h) => `
+                  <details class="pyq-indirect-item">
+                    <summary class="pyq-indirect-row">
+                      <span class="mono xsmall fw-600">${escapeHtml(formatPyqRefLabel(h))}</span>
+                      <span class="tag-pill pending">Not taught yet — watching across subjects</span>
+                    </summary>
+                    <div style="margin-top:8px;">
+                      ${renderPyqCard(h, true, { showIndirectMeta: true })}
+                    </div>
+                  </details>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </details>
+      </section>
     `}
   `;
 
@@ -231,6 +393,7 @@ export function renderTabQA(container, ctx) {
     selectedTopic = nextTopics[0] || '';
     revealedBatches.clear();
     revealedSingle.clear();
+    focusedPyqKey = '';
     renderTabQA(container, ctx);
   });
 
@@ -240,6 +403,7 @@ export function renderTabQA(container, ctx) {
       selectedTopic = e.target.value;
       revealedBatches.clear();
       revealedSingle.clear();
+      focusedPyqKey = '';
       renderTabQA(container, ctx);
     });
   }
@@ -272,8 +436,54 @@ export function renderTabQA(container, ctx) {
     });
   });
 
+  // PYQ Quiz bindings
+  container.querySelectorAll('[data-pyq-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [pk, optKey] = btn.dataset.pyqPick.split('::');
+      pyqSelectedOption.set(pk, optKey);
+      pyqRevealed.add(pk);
+      renderTabQA(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-pyq-reveal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pyqRevealed.add(btn.dataset.pyqReveal);
+      renderTabQA(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-pyq-hide]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pk = btn.dataset.pyqHide;
+      pyqRevealed.delete(pk);
+      pyqSelectedOption.delete(pk);
+      renderTabQA(container, ctx);
+    });
+  });
+
+  container.querySelectorAll('[data-pyq-rate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [pk, outcome] = btn.dataset.pyqRate.split('::');
+      const hit = topicPyqs.find((h) => pyqHitKey(h) === pk);
+      if (hit && onRatePyq) onRatePyq(hit, outcome);
+    });
+  });
+
   const mDet = container.querySelector('#qa-mastered-details');
-  if (mDet) {
-    mDet.addEventListener('toggle', () => { masteredExpanded = mDet.open; });
+  if (mDet) mDet.addEventListener('toggle', () => { masteredExpanded = mDet.open; });
+
+  const dDet = container.querySelector('#qa-pyq-direct-details');
+  if (dDet) dDet.addEventListener('toggle', () => { directPyqExpanded = dDet.open; });
+
+  const iDet = container.querySelector('#qa-pyq-indirect-details');
+  if (iDet) iDet.addEventListener('toggle', () => { indirectPyqExpanded = iDet.open; });
+
+  if (focusedPyqKey) {
+    const targetEl = [...container.querySelectorAll('[data-pyq-card]')].find((el) => el.dataset.pyqCard === focusedPyqKey);
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      requestAnimationFrame(() => targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    }
   }
 }
+

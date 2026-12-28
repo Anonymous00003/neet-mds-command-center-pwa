@@ -1889,3 +1889,203 @@ details[open] > .collapse-summary::before {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* ==========================================================================
+   v9 PYQ Quiz & Smart Retry (Q&A Test Yourself + Revisions Due Retries)
+   ========================================================================== */
+.pyq-retry-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pyq-retry-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.pyq-retry-card:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.pyq-retry-card.status-wrong {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+}
+.pyq-retry-card.status-guessed {
+  border-left: 3px solid #eab308;
+  background: color-mix(in srgb, #eab308 6%, var(--surface));
+}
+.pyq-retry-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pyq-retry-ref {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.pyq-retry-stem {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.pyq-retry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pyq-retry-topic {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pyq-group {
+  border: 1px solid var(--border);
+}
+.pyq-quiz-card {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  margin-bottom: 10px;
+}
+.pyq-quiz-card:last-child { margin-bottom: 0; }
+.pyq-quiz-card.is-due { border-color: rgba(239, 68, 68, 0.35); }
+.pyq-quiz-card.is-focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.pyq-quiz-card.is-indirect {
+  background: var(--surface);
+  border-style: dashed;
+}
+.pyq-quiz-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.pyq-ref-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}
+.pyq-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pyq-stem {
+  margin-bottom: 9px;
+}
+.pyq-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pyq-opt-btn {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.pyq-opt-btn:hover { border-color: var(--accent); }
+.pyq-opt-btn.is-picked {
+  border-color: var(--info);
+  background: var(--info-dim);
+}
+.pyq-opt-btn.is-correct {
+  border-color: var(--success);
+  background: var(--success-dim);
+  color: var(--success-text);
+}
+.pyq-opt-btn.is-wrong {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger-text);
+}
+.pyq-opt-key {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
+}
+.pyq-opt-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pyq-raw-opts {
+  white-space: pre-wrap;
+  padding: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.pyq-stats-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+}
+.pyq-indirect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pyq-indirect-item {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-xs);
+  padding: 8px 9px;
+  background: var(--surface-sunken);
+}
+.pyq-indirect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.pyq-indirect-row::-webkit-details-marker { display: none; }
+

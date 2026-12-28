@@ -10,6 +10,7 @@ import {
 } from './db.js';
 import { INITIAL_SEED_DATA } from './seed.js';
 import { buildDryRunDiff, executeBatchSync, pullSnapshotFromServer, escapeHtml } from './sync.js';
+import { computePyqRetryUpdate, pyqHitKey, getTodayISO } from './pyq-utils.js';
 import { renderTabRevisions } from './tab-revisions.js';
 import { renderTabQA, setQASelection } from './tab-qa.js';
 import { renderTabVolatile } from './tab-volatile.js';
@@ -82,7 +83,7 @@ function updateChrome() {
 
   const banners = [];
   if (!state.online) {
-    banners.push(`<div class="banner offline"><span class="banner-icon">📡</span><div class="banner-body"><strong>Offline.</strong> All Anki ratings save locally and sync later.</div></div>`);
+    banners.push(`<div class="banner offline"><span class="banner-icon">📡</span><div class="banner-body"><strong>Offline.</strong> All Anki &amp; PYQ ratings save locally and sync later.</div></div>`);
   } else if (state.data.isPreviewData) {
     banners.push(`<div class="banner dry"><span class="banner-icon">🧪</span><div class="banner-body"><strong>Preview cache</strong> (Dry-Run ON). Tap <strong>Pull Live</strong> to load your Google Sheets.</div></div>`);
   }
@@ -105,7 +106,12 @@ function renderActiveTab() {
       setQASelection(subject, topic);
       switchTab('qa');
     },
-    onRateRow: handleRateRow
+    onOpenPyqInQA: (subject, topic, focusPyqKey) => {
+      setQASelection(subject, topic, { openDirectPyq: true, focusPyqKey });
+      switchTab('qa');
+    },
+    onRateRow: handleRateRow,
+    onRatePyq: handleRatePyq
   };
 
   if (state.activeTab === 'revisions') renderTabRevisions(els.tabRevisionsContent, ctx);
@@ -172,6 +178,48 @@ async function handleRateRow(row, rating, opts = {}) {
   renderActiveTab();
 }
 
+/* ======================= PYQ QUIZ SMART RETRY HANDLER ======================= */
+async function handleRatePyq(hit, outcome) {
+  const todayIso = getTodayISO();
+  const next = computePyqRetryUpdate(hit, outcome, todayIso);
+  hit.attemptStatus = next.attemptStatus;
+  hit.wrongCount = next.wrongCount;
+  hit.guessCount = next.guessCount;
+  hit.intervalDays = next.intervalDays;
+  hit.lastAttempted = next.lastAttempted;
+  hit.nextDueDate = next.nextDueDate;
+  hit.suggestedStatus = next.suggestedStatus;
+
+  await persistData();
+
+  const key = pyqHitKey(hit);
+  await enqueueSyncItem({
+    type: 'PYQ_QUIZ_ATTEMPT',
+    dedupeKey: `PYQ_QUIZ|${key}`,
+    sheetTarget: 'NEET_MDS_PYQ_Master (PYQ_HITS)',
+    summary: `${hit.pdfName || hit.year} p.${hit.pdfPage || '?'} Q${hit.qNo} → ${next.attemptStatus} (${next.intervalDays}d)`,
+    payload: {
+      pdfName: hit.pdfName || '',
+      pdfPage: hit.pdfPage || '',
+      qNo: hit.qNo || '',
+      compositeKey: hit.compositeKey || '',
+      attemptStatus: next.attemptStatus,
+      wrongCount: next.wrongCount,
+      guessCount: next.guessCount,
+      intervalDays: next.intervalDays,
+      lastAttempted: next.lastAttempted,
+      nextDueDate: next.nextDueDate,
+      suggestedStatus: next.suggestedStatus
+    }
+  });
+  await refreshQueue();
+  showToast(
+    `PYQ Q${hit.qNo} → ${next.attemptStatus} · next in ${next.intervalDays}d (queued)`,
+    outcome === 'Correct' ? 'success' : outcome === 'Wrong' ? 'warn' : 'info'
+  );
+  renderActiveTab();
+}
+
 /* =========================== PULL LIVE =========================== */
 async function handlePullLive() {
   if (!state.settings.appsScriptUrl) {
@@ -186,13 +234,15 @@ async function handlePullLive() {
     if (snap.tracker) state.data.tracker = snap.tracker;
     if (snap.noteCoverage) state.data.noteCoverage = snap.noteCoverage;
     if (snap.skeletonRows) state.data.skeletonRows = snap.skeletonRows;
+    if (Array.isArray(snap.pyqHits)) state.data.pyqHits = snap.pyqHits;
     if (snap.pyqSummary) state.data.pyqSummary = snap.pyqSummary;
     if (Array.isArray(snap.endSummaries)) state.data.endSummaries = snap.endSummaries;
     if (snap.examinerSummaries) state.data.examinerSummaries = snap.examinerSummaries;
     state.data.isPreviewData = false;
     state.data.lastPulledAt = new Date().toISOString();
     await persistData();
-    showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${state.data.noteCoverage.length} topics.`, 'success');
+    const pyqCount = Array.isArray(state.data.pyqHits) ? state.data.pyqHits.length : 0;
+    showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${pyqCount} PYQs.`, 'success');
   } catch (err) {
     showToast(`Pull failed: ${err.message}`, 'error');
   } finally {
@@ -207,7 +257,7 @@ function openPreviewDiffModal() {
   els.previewBody.innerHTML = `
     <div class="banner dry" style="margin-bottom:10px;">
       <span class="banner-icon">🛡</span>
-      <div class="banner-body"><strong>Formula-Safe Dry-Run:</strong> ${diff.operationCount} Revision_Status update(s). Only col <code>I</code> on subject tabs is updated.</div>
+      <div class="banner-body"><strong>Formula-Safe Dry-Run:</strong> ${diff.operationCount} update(s) queued (Skeleton col <code>I</code> / PYQ_HITS cols <code>Z:AF</code>). Formulas untouched.</div>
     </div>
     <div class="code-preview">${escapeHtml(JSON.stringify(diff, null, 2))}</div>
     <div class="btn-row" style="margin-top:12px;">
@@ -373,9 +423,12 @@ async function init() {
   }
 
   const savedData = await cacheGet('workspace_data');
-  // Migrate cleanly if old v7 schema lacked Revision-only volatile/mastered structure
+  // Migrate cleanly if old v7/v8 schema lacked Revision-only or PYQ Quiz preview fields
   if (savedData && Array.isArray(savedData.skeletonRows)) {
     state.data = savedData;
+    if (state.data.isPreviewData && !Array.isArray(state.data.pyqHits)) {
+      state.data.pyqHits = structuredClone(INITIAL_SEED_DATA.pyqHits);
+    }
   }
 
   await refreshQueue();

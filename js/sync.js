@@ -17,10 +17,12 @@ export function buildDryRunDiff(queue, pendingSummaryRecs = []) {
       sheet: item.sheetTarget,
       compositeKey: item.dedupeKey || 'append-idempotent',
       action: item.type === 'LOG_SESSION' || item.type === 'LOG_MOCK' ? 'APPEND_RAW_ONLY' : 'UPSERT_IN_PLACE',
-      protectedColsVerified: item.sheetTarget.includes('PYQ_HITS')
-        ? `PROTECTED ${WORKSPACE_CONFIG.pyqHitsProtectedCols.join(', ')} -> writes ${WORKSPACE_CONFIG.pyqHitsStatusCol}`
-        : item.sheetTarget === 'PYQ_INDEX'
-          ? `SKIPPED ${WORKSPACE_CONFIG.pyqProtectedFormulaCols.join(',')}`
+      protectedColsVerified: item.type === 'PYQ_QUIZ_ATTEMPT'
+        ? `PROTECTED ${WORKSPACE_CONFIG.pyqHitsProtectedCols.join(', ')} -> writes ${WORKSPACE_CONFIG.pyqHitsQuizCols}`
+        : item.sheetTarget.includes('PYQ_HITS')
+          ? `PROTECTED ${WORKSPACE_CONFIG.pyqHitsProtectedCols.join(', ')} -> writes ${WORKSPACE_CONFIG.pyqHitsStatusCol}`
+          : item.sheetTarget === 'PYQ_INDEX'
+            ? `SKIPPED ${WORKSPACE_CONFIG.pyqProtectedFormulaCols.join(',')}`
           : item.type === 'REVISION_DONE'
             ? 'REVISIONS read-only -> increments LOG!K (Revisions done 0-5)'
             : item.type === 'LOG_MOCK'
