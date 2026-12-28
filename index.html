@@ -4,16 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0c1014">
-  <meta name="description" content="NEET MDS 2027 Unified Mobile-First Command Center — Local-first PWA backed by Google Docs & Google Sheets for GDC Mumbai Orthodontics (78% target).">
+  <meta name="description" content="NEET MDS 2027 Anki-style Revision-Only PWA — Revisions, Q&A Active Recall, Volatile Numbers, and 1-Page End Summaries.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>NEET MDS 2027 Command Center</title>
+  <title>NEET MDS 2027 — Revision</title>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
 
-  <!-- Optional online font enhancement; gracefully falls back to system fonts offline -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
@@ -21,34 +20,29 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <!-- Sticky Compact Top Bar -->
+  <!-- Minimal Top Header: App Title, Pull Live, Sync Status -->
   <header class="topbar" role="banner">
     <div class="topbar-inner">
       <div class="brand">
         <img src="icons/icon.svg" alt="" class="brand-mark" width="28" height="28">
         <div class="brand-text">
           <span class="brand-title">MDS ’27</span>
-          <span class="brand-sub" id="topbar-subtitle">GDC Mumbai Ortho · 78%</span>
+          <span class="brand-sub">Revision</span>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button type="button" class="status-pill mode-dry" id="mode-toggle-pill" aria-label="Toggle Dry-Run or Live Sync Mode">
+        <button type="button" class="hdr-btn" id="btn-hdr-pull" aria-label="Pull Live from Google Sheets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="pull-icon">
+            <polyline points="23 4 23 10 17 10"/>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+          <span>Pull Live</span>
+        </button>
+
+        <button type="button" class="status-pill mode-dry" id="btn-hdr-sync" aria-label="Open Sync Status">
           <span class="status-dot dry" id="net-status-dot"></span>
-          <span id="mode-pill-text">DRY RUN</span>
-        </button>
-
-        <button type="button" class="icon-btn" id="theme-toggle-btn" aria-label="Toggle dark/light theme" title="Theme">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="theme-icon">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-          </svg>
-        </button>
-
-        <button type="button" class="icon-btn" id="settings-open-btn" aria-label="Open Workspace Settings" title="Settings">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
+          <span id="hdr-sync-text">Sync</span>
         </button>
       </div>
     </div>
@@ -58,70 +52,78 @@
   <main class="app-main" id="app-main">
     <div id="global-banners"></div>
 
-    <!-- TAB 1: Today & Tracker -->
-    <section id="tab-today" class="tab-panel active" aria-label="Today and Tracker">
-      <div id="tab-today-content"></div>
+    <!-- TAB 1: Revisions (Schedule & Forgetting %) -->
+    <section id="tab-revisions" class="tab-panel active" aria-label="Revisions schedule and forgetting percentage">
+      <div id="tab-revisions-content"></div>
     </section>
 
-    <!-- TAB 2: Skeleton, MB & Google Docs Reader -->
-    <section id="tab-skeleton" class="tab-panel" aria-label="Skeleton, Mixed Bag and Google Docs Reader">
-      <div id="tab-skeleton-content"></div>
+    <!-- TAB 2: Q&A (Active Recall — Anki Mode) -->
+    <section id="tab-qa" class="tab-panel" aria-label="Q&A active recall">
+      <div id="tab-qa-content"></div>
     </section>
 
-    <!-- TAB 3: Upload, Google Doc Generator & Batch Sync -->
-    <section id="tab-sync" class="tab-panel" aria-label="Upload, Google Doc Generator and Batch Sync">
-      <div id="tab-sync-content"></div>
+    <!-- TAB 3: Volatile (Numbers & Facts Flip-Cards) -->
+    <section id="tab-volatile" class="tab-panel" aria-label="Volatile numbers and facts">
+      <div id="tab-volatile-content"></div>
+    </section>
+
+    <!-- TAB 4: Summary (1-Page End Summaries) -->
+    <section id="tab-summary" class="tab-panel" aria-label="1-Page End Summaries">
+      <div id="tab-summary-content"></div>
     </section>
   </main>
 
-  <!-- Sticky Bottom Navigation (EXACTLY 3 clean tabs) -->
+  <!-- Sticky Bottom Navigation (EXACTLY 4 clean tabs) -->
   <nav class="bottom-nav" aria-label="Primary navigation">
-    <div class="bottom-nav-inner">
-      <button type="button" class="nav-btn active" data-tab="today" id="nav-today">
+    <div class="bottom-nav-inner bottom-nav-4">
+      <button type="button" class="nav-btn active" data-tab="revisions" id="nav-revisions">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="4" width="18" height="18" rx="2"/>
-          <line x1="16" y1="2" x2="16" y2="6"/>
-          <line x1="8" y1="2" x2="8" y2="6"/>
-          <line x1="3" y1="10" x2="21" y2="10"/>
-          <path d="M8 14h3v3H8z"/>
+          <circle cx="12" cy="12" r="9"/>
+          <polyline points="12 7 12 12 15 15"/>
         </svg>
-        <span>Today</span>
+        <span>Revisions</span>
       </button>
 
-      <button type="button" class="nav-btn" data-tab="skeleton" id="nav-skeleton">
+      <button type="button" class="nav-btn" data-tab="qa" id="nav-qa">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-          <line x1="9" y1="7" x2="16" y2="7"/>
-          <line x1="9" y1="11" x2="15" y2="11"/>
+          <rect x="3" y="5" width="18" height="14" rx="2"/>
+          <line x1="7" y1="10" x2="17" y2="10"/>
+          <line x1="7" y1="14" x2="13" y2="14"/>
         </svg>
-        <span>Skeleton</span>
+        <span>Q&amp;A</span>
       </button>
 
-      <button type="button" class="nav-btn" data-tab="sync" id="nav-sync">
+      <button type="button" class="nav-btn" data-tab="volatile" id="nav-volatile">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="17 8 12 3 7 8"/>
-          <line x1="12" y1="3" x2="12" y2="15"/>
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
         </svg>
-        <span>Sync</span>
-        <span class="nav-badge" id="nav-sync-badge"></span>
+        <span>Volatile</span>
+      </button>
+
+      <button type="button" class="nav-btn" data-tab="summary" id="nav-summary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="8" y1="13" x2="16" y2="13"/>
+          <line x1="8" y1="17" x2="14" y2="17"/>
+        </svg>
+        <span>Summary</span>
       </button>
     </div>
   </nav>
 
-  <!-- Settings Modal -->
-  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <!-- Sync Status & Settings Modal -->
+  <div class="modal-backdrop" id="sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
     <div class="modal-sheet">
       <div class="modal-head">
-        <h2 class="modal-title" id="settings-modal-title">Workspace &amp; Sync Settings</h2>
-        <button type="button" class="icon-btn" id="settings-close-btn" aria-label="Close settings">✕</button>
+        <h2 class="modal-title" id="sync-modal-title">Sync Status</h2>
+        <button type="button" class="icon-btn" id="sync-close-btn" aria-label="Close sync dialog">✕</button>
       </div>
-      <div id="settings-modal-body"></div>
+      <div id="sync-modal-body"></div>
     </div>
   </div>
 
-  <!-- Dry-Run / Preview Modal -->
+  <!-- Dry-Run Diff Preview Modal -->
   <div class="modal-backdrop" id="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
     <div class="modal-sheet">
       <div class="modal-head">
@@ -132,7 +134,6 @@
     </div>
   </div>
 
-  <!-- Toast Container -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
   <script type="module" src="js/app.js"></script>

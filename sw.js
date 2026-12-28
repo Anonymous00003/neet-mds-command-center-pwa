@@ -1,10 +1,9 @@
 /* ==========================================================================
-   NEET MDS 2027 Command Center — Service Worker (Offline App Shell)
-   Cache-first for app assets so POCO M7 loads instantly on weak/no 4G.
-   Network-only for Google Apps Script / Sheets / Docs API calls.
+   NEET MDS 2027 Revision PWA — Service Worker (v8)
+   Cache-first offline app shell; network-only for Apps Script / Sheets calls.
    ========================================================================== */
 
-const CACHE_NAME = 'neet-mds-2027-v7';
+const CACHE_NAME = 'neet-mds-2027-v8';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,9 +13,10 @@ const APP_SHELL = [
   './js/db.js',
   './js/seed.js',
   './js/sync.js',
-  './js/tab-today.js',
-  './js/tab-skeleton.js',
-  './js/tab-sync.js',
+  './js/tab-revisions.js',
+  './js/tab-qa.js',
+  './js/tab-volatile.js',
+  './js/tab-summary.js',
   './js/app.js',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -42,7 +42,6 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Never cache Google Workspace API / Apps Script calls
   if (
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('script.googleusercontent.com') ||
@@ -53,7 +52,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin: cache-first with background refresh
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(req).then((cached) => {

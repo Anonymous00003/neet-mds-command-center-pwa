@@ -51,8 +51,8 @@ const PYQ_HEADER_ROW = 5;
 function doGet() {
   return jsonOut({
     ok: true,
-    service: 'NEET MDS 2027 Command Center Backend',
-    version: '1.2.1-verified',
+    service: 'NEET MDS 2027 Revision PWA Backend',
+    version: '1.3.0-revision',
     defaultDryRun: true,
     schemasVerified: '2026-12-28'
   });
@@ -409,28 +409,66 @@ function pullSnapshot_(ids) {
   SUBJECT_CODES.forEach(function(code) {
     const sh = skelSs.getSheetByName(code);
     if (!sh || sh.getLastRow() <= 1) return;
-    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getDisplayValues();
-    vals.forEach(function(r) {
-      if (!r[0] && !r[2]) return;
+    const lastCol = Math.max(9, sh.getLastColumn());
+    const allVals = sh.getRange(1, 1, sh.getLastRow(), lastCol).getDisplayValues();
+    const header = allVals[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+    const volCol = header.findIndex(function(h) { return h === 'is_volatile' || h.indexOf('volatile') >= 0; });
+
+    for (let idx = 1; idx < allVals.length; idx++) {
+      const r = allVals[idx];
+      if (!r[0] && !r[2]) continue;
       const qNo = String(r[2] || '').trim();
-      const revStatus = String(r[8] || 'Not Started');
+      const badges = String(r[3] || '');
+      const revStatus = String(r[8] || 'Not Started').trim();
+      const volRaw = volCol >= 0 ? String(r[volCol] || '').trim().toUpperCase() : '';
+      const isVolatile = badges.indexOf('🔢') >= 0 || volRaw === 'YES' || volRaw === 'TRUE' || volRaw === 'Y';
+      const isRed = revStatus.indexOf('🔴') >= 0 || /forgot\s+again/i.test(revStatus);
+      const isYellow = !isRed && (revStatus.indexOf('🟡') >= 0 || /forgot\s+once/i.test(revStatus));
+      const isMastered = !isRed && !isYellow && /mastered/i.test(revStatus);
+
       skeletonRows.push({
         subject: code,
         topic: String(r[0] || '').trim(),
         page: String(r[1] || '').trim(),
         qNo: qNo,
-        badges: String(r[3] || ''),
+        badges: badges,
         question: String(r[4] || ''),
         answer: String(r[5] || ''),
         pyqTwist: String(r[6] || ''),
         pyqYears: String(r[7] || ''),
-        revisionStatus: revStatus,
-        reserveTag: revStatus.indexOf('🔴') >= 0 ? 'red' : revStatus.indexOf('🟡') >= 0 ? 'yellow' : '',
+        revisionStatus: isMastered ? 'Mastered' : (isRed ? '🔴 Forgot again' : (isYellow ? '🟡 Forgot once' : revStatus)),
+        reserveTag: isRed ? 'red' : (isYellow ? 'yellow' : ''),
+        isMastered: isMastered,
+        isVolatile: isVolatile,
         missType: (revStatus.match(/\[(Concept|Recall|Trap)\]/i) || [])[1] || '',
         isMB: qNo.indexOf('MB(') === 0
       });
-    });
+    }
   });
+
+  // 4b) Skeleton Master — optional END_SUMMARY tab (read-only)
+  const endSummaries = [];
+  const endSumSh = skelSs.getSheetByName('END_SUMMARY');
+  if (endSumSh && endSumSh.getLastRow() > 1) {
+    const eVals = endSumSh.getDataRange().getDisplayValues();
+    const eHead = eVals[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+    for (let i = 1; i < eVals.length; i++) {
+      const r = eVals[i];
+      if (!r.some(function(c) { return String(c || '').trim() !== ''; })) continue;
+      const obj = {};
+      eHead.forEach(function(h, cIdx) { obj[h || ('col_' + cIdx)] = String(r[cIdx] || '').trim(); });
+      endSummaries.push({
+        subject: obj.subject || String(r[0] || '').trim(),
+        topic: obj.topic || String(r[1] || '').trim(),
+        section: obj.section || obj.category || String(r[2] || '').trim(),
+        content: obj.content || obj.text || obj.summary || String(r[3] || '').trim(),
+        mustLock: obj['must-lock concepts'] || obj.must_lock || '',
+        traps: obj['confusion pairs & traps'] || obj.traps || '',
+        buzzwords: obj['buzzwords'] || obj['buzzwords -> 5-sec pick rule'] || '',
+        recent2017Plus: obj['recent 2017+ patterns'] || obj.recent_2017 || ''
+      });
+    }
+  }
 
   // 5a) PYQ Master — PYQ_SUMMARY (read-only: per-subject coverage %, uncovered/reverse-audit, VVV Imp)
   const pyqSummary = {};
@@ -589,9 +627,10 @@ function pullSnapshot_(ids) {
     },
     noteCoverage: noteCoverage,
     skeletonRows: skeletonRows,
+    endSummaries: endSummaries,
     pyqHits: pyqHits,
     pyqSummary: pyqSummary,
-    note: 'Live read-only snapshot loaded with SUBJECTS GOAT stats, PYQ_SUMMARY coverage %, and PYQ_INDEX read-only join (col O status protected).'
+    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs (Is_Volatile + Mastered), END_SUMMARY, and PYQ_SUMMARY.'
   };
 }
 
@@ -806,8 +845,11 @@ function upsertSkeletonStatus_(skelSs, p) {
   const sh = skelSs.getSheetByName(p.subject);
   if (!sh) throw new Error('Tab not found: ' + p.subject);
   const vals = sh.getDataRange().getDisplayValues();
-  const tagEmoji = p.reserveTag === 'red' ? '🔴 ' : p.reserveTag === 'yellow' ? '🟡 ' : '';
-  const statusVal = (tagEmoji + (p.revisionStatus || 'Not Started') + (p.missType ? ' [' + p.missType + ']' : '')).trim();
+  const baseStatus = String(p.revisionStatus || 'Not Started').replace(/^[🔴🟡]\s*/, '').trim();
+  let statusVal = baseStatus;
+  if (p.reserveTag === 'red') statusVal = '🔴 ' + (baseStatus && baseStatus !== 'Mastered' ? baseStatus : 'Forgot again');
+  else if (p.reserveTag === 'yellow') statusVal = '🟡 ' + (baseStatus && baseStatus !== 'Mastered' ? baseStatus : 'Forgot once');
+  if (p.missType) statusVal += ' [' + p.missType + ']';
 
   for (let i = 1; i < vals.length; i++) {
     if (String(vals[i][0]).trim() === String(p.topic).trim() &&

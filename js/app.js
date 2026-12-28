@@ -1,53 +1,52 @@
 /* ==========================================================================
-   NEET MDS 2027 Command Center — Main Application Controller
-   Local-first orchestrator connecting IndexedDB, 3 tabs, and Apps Script sync.
+   NEET MDS 2027 Revision PWA (v8) — Lean Anki-Style App Controller
+   4 clean tabs: Revisions | Q&A | Volatile | Summary
+   Minimal header: App Title | Pull Live | Sync Status (Dry-Run ON default)
    ========================================================================== */
 
-import { WORKSPACE_CONFIG, sanitizeTopicName, buildDocTitle } from './config.js';
+import { WORKSPACE_CONFIG } from './config.js';
 import {
   cacheGet, cacheSet, enqueueSyncItem, listQueue, removeQueueItem
 } from './db.js';
 import { INITIAL_SEED_DATA } from './seed.js';
-import {
-  buildDryRunDiff, executeBatchSync, pullSnapshotFromServer,
-  exportDocFromServer, buildOfflineTopicDocHtml, triggerBlobDownload, escapeHtml
-} from './sync.js';
-import { renderTabToday } from './tab-today.js';
-import { renderTabSkeleton, applyGeneratedDraft, openAddNotesSubTab } from './tab-skeleton.js';
-import { renderTabSync } from './tab-sync.js';
+import { buildDryRunDiff, executeBatchSync, pullSnapshotFromServer, escapeHtml } from './sync.js';
+import { renderTabRevisions } from './tab-revisions.js';
+import { renderTabQA, setQASelection } from './tab-qa.js';
+import { renderTabVolatile } from './tab-volatile.js';
+import { renderTabSummary } from './tab-summary.js';
 
 const DEFAULT_SETTINGS = {
   appsScriptUrl: WORKSPACE_CONFIG.defaultAppsScriptUrl || '',
   apiToken: '',
-  dryRun: WORKSPACE_CONFIG.defaultDryRun !== false, // Safe default! Never write live until explicitly switched.
+  dryRun: WORKSPACE_CONFIG.defaultDryRun !== false, // Safe default ON
   theme: 'dark'
 };
 
 const state = {
-  activeTab: 'today',
+  activeTab: 'revisions',
   settings: { ...DEFAULT_SETTINGS },
   data: structuredClone(INITIAL_SEED_DATA),
   queue: [],
-  online: navigator.onLine
+  online: navigator.onLine,
+  pulling: false
 };
 
-// DOM refs
 const els = {
-  tabToday: document.getElementById('tab-today'),
-  tabSkeleton: document.getElementById('tab-skeleton'),
-  tabSync: document.getElementById('tab-sync'),
-  tabTodayContent: document.getElementById('tab-today-content'),
-  tabSkeletonContent: document.getElementById('tab-skeleton-content'),
-  tabSyncContent: document.getElementById('tab-sync-content'),
+  tabRevisions: document.getElementById('tab-revisions'),
+  tabQA: document.getElementById('tab-qa'),
+  tabVolatile: document.getElementById('tab-volatile'),
+  tabSummary: document.getElementById('tab-summary'),
+  tabRevisionsContent: document.getElementById('tab-revisions-content'),
+  tabQAContent: document.getElementById('tab-qa-content'),
+  tabVolatileContent: document.getElementById('tab-volatile-content'),
+  tabSummaryContent: document.getElementById('tab-summary-content'),
   banners: document.getElementById('global-banners'),
-  modePill: document.getElementById('mode-toggle-pill'),
-  modePillText: document.getElementById('mode-pill-text'),
+  btnPull: document.getElementById('btn-hdr-pull'),
+  btnSync: document.getElementById('btn-hdr-sync'),
   netDot: document.getElementById('net-status-dot'),
-  navBadge: document.getElementById('nav-sync-badge'),
-  themeBtn: document.getElementById('theme-toggle-btn'),
-  themeIcon: document.getElementById('theme-icon'),
-  settingsModal: document.getElementById('settings-modal'),
-  settingsBody: document.getElementById('settings-modal-body'),
+  syncText: document.getElementById('hdr-sync-text'),
+  syncModal: document.getElementById('sync-modal'),
+  syncBody: document.getElementById('sync-modal-body'),
   previewModal: document.getElementById('preview-modal'),
   previewBody: document.getElementById('preview-modal-body'),
   toasts: document.getElementById('toast-container')
@@ -62,46 +61,30 @@ function showToast(message, type = 'info') {
     el.style.opacity = '0';
     el.style.transition = 'opacity 200ms ease';
     setTimeout(() => el.remove(), 220);
-  }, 3200);
+  }, 2800);
 }
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f6f8' : '#0c1014');
-  els.themeIcon.innerHTML = theme === 'light'
-    ? '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
-    : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
 }
 
 function updateChrome() {
   const pendingCount = state.queue.filter((q) => q.status !== 'synced').length;
-  els.navBadge.textContent = pendingCount > 0 ? String(pendingCount) : '';
+  els.btnPull.classList.toggle('spinning', state.pulling);
+  els.btnPull.disabled = state.pulling;
 
-  els.modePill.classList.toggle('mode-dry', state.settings.dryRun);
-  els.modePill.classList.toggle('mode-live', !state.settings.dryRun);
-  els.modePillText.textContent = state.online
-    ? (state.settings.dryRun ? 'DRY RUN' : 'LIVE')
-    : 'OFFLINE';
-
+  els.btnSync.classList.toggle('mode-dry', state.settings.dryRun);
+  els.btnSync.classList.toggle('mode-live', !state.settings.dryRun);
   els.netDot.className = 'status-dot ' + (!state.online ? 'offline' : state.settings.dryRun ? 'dry' : '');
+  els.syncText.textContent = pendingCount > 0 ? `Sync (${pendingCount})` : (state.settings.dryRun ? 'Sync · Dry' : 'Sync');
 
-  // Global status banner
   const banners = [];
   if (!state.online) {
-    banners.push(`
-      <div class="banner offline">
-        <span class="banner-icon">📡</span>
-        <div class="banner-body"><strong>Offline Mode (Weak/No 4G).</strong> Study, reveal 5Q-5A, mark 🟡/🔴, and log hours normally — everything saves locally and syncs in one batch later.</div>
-      </div>
-    `);
+    banners.push(`<div class="banner offline"><span class="banner-icon">📡</span><div class="banner-body"><strong>Offline.</strong> All Anki ratings save locally and sync later.</div></div>`);
   } else if (state.data.isPreviewData) {
-    banners.push(`
-      <div class="banner dry">
-        <span class="banner-icon">🧪</span>
-        <div class="banner-body"><strong>${state.settings.dryRun ? 'Dry-Run / Preview Mode' : 'Sample Data Cached'}:</strong> Showing preview rows matching your exact Sheets. Paste your Apps Script URL in <strong>Settings</strong> to pull live data.</div>
-      </div>
-    `);
+    banners.push(`<div class="banner dry"><span class="banner-icon">🧪</span><div class="banner-body"><strong>Preview cache</strong> (Dry-Run ON). Tap <strong>Pull Live</strong> to load your Google Sheets.</div></div>`);
   }
   els.banners.innerHTML = banners.join('');
 }
@@ -118,35 +101,17 @@ function renderActiveTab() {
   updateChrome();
   const ctx = {
     state,
-    onMarkRevisionDone: handleMarkRevisionDone,
-    onQuickLogSession: handleQuickLogSession,
-    onQuickLogMock: handleQuickLogMock,
-    onMirrorDailyTarget: handleMirrorDailyTarget,
-    onUpdateSkeletonRow: handleUpdateSkeletonRow,
-    onMarkPyqStatus: handleMarkPyqStatus,
-    onExportTopicDoc: handleExportTopicDoc,
-    onOpenSettings: openSettingsModal,
-    onToggleDryRun: handleToggleDryRun,
-    onSyncNow: handleSyncNow,
-    onPullSnapshot: handlePullSnapshot,
-    onPreviewDiff: openPreviewDiffModal,
-    onDownloadAllOfflinePack: handleDownloadAllOfflinePack,
-    onQueueSkeletonUpload: handleQueueSkeletonUpload,
-    onGenerateViaServer: handleGenerateViaServer,
-    onRecDecision: handleRecDecision,
-    onDeleteQueueItem: handleDeleteQueueItem,
-    onCopyPrompt: handleCopyPrompt,
-    onJumpToAddNotes: () => { openAddNotesSubTab(); switchTab('skeleton'); },
-    onToast: showToast
+    onOpenTopicInQA: (subject, topic) => {
+      setQASelection(subject, topic);
+      switchTab('qa');
+    },
+    onRateRow: handleRateRow
   };
 
-  if (state.activeTab === 'today') {
-    renderTabToday(els.tabTodayContent, ctx);
-  } else if (state.activeTab === 'skeleton') {
-    renderTabSkeleton(els.tabSkeletonContent, ctx);
-  } else {
-    renderTabSync(els.tabSyncContent, ctx);
-  }
+  if (state.activeTab === 'revisions') renderTabRevisions(els.tabRevisionsContent, ctx);
+  else if (state.activeTab === 'qa') renderTabQA(els.tabQAContent, ctx);
+  else if (state.activeTab === 'volatile') renderTabVolatile(els.tabVolatileContent, ctx);
+  else renderTabSummary(els.tabSummaryContent, ctx);
 }
 
 function switchTab(tab) {
@@ -154,86 +119,34 @@ function switchTab(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
-  els.tabToday.classList.toggle('active', tab === 'today');
-  els.tabSkeleton.classList.toggle('active', tab === 'skeleton');
-  els.tabSync.classList.toggle('active', tab === 'sync');
+  els.tabRevisions.classList.toggle('active', tab === 'revisions');
+  els.tabQA.classList.toggle('active', tab === 'qa');
+  els.tabVolatile.classList.toggle('active', tab === 'volatile');
+  els.tabSummary.classList.toggle('active', tab === 'summary');
   renderActiveTab();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-/* =========================== TAB 1 HANDLERS =========================== */
-async function handleMarkRevisionDone(revId) {
-  const rev = state.data.tracker.revisions.find((r) => r.id === revId);
-  if (!rev) return;
-  rev.status = 'done';
-  await persistData();
-  await enqueueSyncItem({
-    type: 'REVISION_DONE',
-    dedupeKey: `REV|${rev.id}`,
-    sheetTarget: 'Study Tracker v4 (LOG col K)',
-    summary: `Done ${rev.stage}: ${rev.subject} · ${rev.topic.replace(/_/g, ' ')}`,
-    payload: {
-      revId: rev.id,
-      logRow: rev.logRow || 0,
-      subject: rev.subject,
-      topic: rev.topic,
-      sessionDate: rev.sessionDate || '',
-      stage: rev.stage,
-      doneDate: new Date().toISOString().slice(0, 10)
-    }
-  });
-  await refreshQueue();
-  showToast(`Marked ${rev.stage} done locally — queued for LOG!K sync.`, 'success');
-  renderActiveTab();
-}
+/* =========================== ANKI RATING HANDLER =========================== */
+async function handleRateRow(row, rating, opts = {}) {
+  if (rating === 'mastered') {
+    row.revisionStatus = 'Mastered';
+    row.reserveTag = '';
+    row.isMastered = true;
+  } else if (rating === 'yellow') {
+    row.revisionStatus = '🟡 Forgot once';
+    row.reserveTag = 'yellow';
+    row.isMastered = false;
+  } else if (rating === 'red') {
+    row.revisionStatus = '🔴 Forgot again';
+    row.reserveTag = 'red';
+    row.isMastered = false;
+  } else {
+    row.revisionStatus = 'Not Started';
+    row.reserveTag = '';
+    row.isMastered = false;
+  }
 
-async function handleQuickLogSession(entry) {
-  // Update local watched/left hours optimistically
-  const addHrs = entry.watchMin / 60;
-  state.data.tracker.watchedHrs = Number((state.data.tracker.watchedHrs + addHrs).toFixed(2));
-  state.data.tracker.leftHrs = Math.max(0, Number((state.data.tracker.leftHrs - addHrs).toFixed(2)));
-  await persistData();
-
-  await enqueueSyncItem({
-    type: 'LOG_SESSION',
-    sheetTarget: 'Study Tracker v4 (LOG A–S)',
-    summary: `Log ${entry.subject} (${entry.lane}): ${entry.watchMin}m vid, ${entry.quizMin}m quiz`,
-    payload: entry
-  });
-  await refreshQueue();
-  showToast(`Logged ${entry.watchMin}m ${entry.subject} offline — queued for Sync.`, 'success');
-  renderActiveTab();
-}
-
-async function handleQuickLogMock(entry) {
-  await enqueueSyncItem({
-    type: 'LOG_MOCK',
-    dedupeKey: `MOCK|${entry.mockName}|${entry.date}`,
-    sheetTarget: 'Study Tracker v4 (LOG M–S)',
-    summary: `Mock ${entry.mockName}: ${entry.score}/${entry.maxScore} (${entry.pct}%)`,
-    payload: entry
-  });
-  await refreshQueue();
-  showToast(`Mock queued for LOG (M–S): ${entry.score}/${entry.maxScore} (${entry.pct}%).`, 'success');
-  renderActiveTab();
-}
-
-async function handleMirrorDailyTarget(entry) {
-  await enqueueSyncItem({
-    type: 'DAILY_TARGET_NOTE',
-    dedupeKey: `DT|${entry.date}`,
-    sheetTarget: 'Study Tracker v4 (LOG col L)',
-    summary: `Daily Target (${entry.goalHrs}h): ${entry.summaryText}`,
-    payload: entry
-  });
-  await refreshQueue();
-  showToast('Daily Target queued as a LOG note (optional mirror).', 'success');
-  renderActiveTab();
-}
-
-/* =========================== TAB 2 HANDLERS =========================== */
-async function handleUpdateSkeletonRow(row, patch) {
-  Object.assign(row, patch);
   await persistData();
 
   const compositeKey = `${row.subject}|${row.topic}|${row.page}|${row.qNo}`;
@@ -241,98 +154,60 @@ async function handleUpdateSkeletonRow(row, patch) {
     type: 'SKELETON_STATUS',
     dedupeKey: `SKEL_STATUS|${compositeKey}`,
     sheetTarget: `NEET_MDS_Skeleton_Master (${row.subject})`,
-    summary: `Status ${row.qNo} (${row.subject}): ${row.reserveTag ? (row.reserveTag === 'red' ? '🔴' : '🟡') : ''} ${row.revisionStatus}${row.missType ? ` [${row.missType}]` : ''}`.trim(),
+    summary: `${row.qNo} (${row.subject}) → ${row.revisionStatus}`,
     payload: {
       subject: row.subject,
       topic: row.topic,
       page: row.page,
       qNo: row.qNo,
       revisionStatus: row.revisionStatus,
-      reserveTag: row.reserveTag || '',
+      reserveTag: row.reserveTag,
       missType: row.missType || ''
     }
   });
   await refreshQueue();
-  const label = patch.reserveTag === 'red'
-    ? 'Tagged 🔴 (next-day recall)'
-    : patch.reserveTag === 'yellow'
-      ? 'Tagged 🟡 (3-day recall)'
-      : patch.revisionStatus
-        ? `Status → ${patch.revisionStatus}`
-        : 'Miss type updated';
-  showToast(`${row.qNo}: ${label} (queued)`, 'success');
+  if (!opts.stayQuiet) {
+    showToast(`${row.qNo} → ${row.revisionStatus} (queued)`, rating === 'mastered' ? 'success' : rating === 'red' ? 'warn' : 'info');
+  }
   renderActiveTab();
 }
 
-async function handleMarkPyqStatus(compositeKey, status) {
-  const pyq = state.data.pyqHits.find((p) => p.compositeKey === compositeKey);
-  if (!pyq) return;
-  pyq.suggestedStatus = status;
-  await persistData();
-
-  await enqueueSyncItem({
-    type: 'PYQ_STATUS',
-    dedupeKey: `PYQ_HIT|${compositeKey}`,
-    sheetTarget: 'PYQ_Master (PYQ_HITS col O)',
-    summary: `${pyq.year} ${pyq.qNo} (${pyq.subject}) → ${status}`,
-    payload: {
-      compositeKey,
-      subject: pyq.subject,
-      page: pyq.pdfPage,
-      year: pyq.year,
-      qNo: pyq.qNo,
-      suggestedStatus: status
-    }
-  });
-  await refreshQueue();
-  showToast(`${pyq.year} ${pyq.qNo} marked ${status} (col O).`, 'success');
-  renderActiveTab();
-}
-
-async function handleExportTopicDoc(subject, topic, format) {
-  const coverage = (state.data.noteCoverage || []).find((c) => c.subject === subject && c.topic === topic);
-  const rows = (state.data.skeletonRows || []).filter((r) => r.subject === subject && r.topic === topic);
-  const coreRows = rows.filter((r) => !r.isMB && !String(r.qNo).startsWith('MB('));
-  const mbRows = rows.filter((r) => r.isMB || String(r.qNo).startsWith('MB('));
-  const summary = (state.data.examinerSummaries || {})[`${subject}::${topic}`];
-
-  if (format === 'html') {
-    const html = buildOfflineTopicDocHtml(subject, topic, [...coreRows, ...mbRows], summary);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    triggerBlobDownload(blob, `${buildDocTitle(subject, topic)}_Offline.html`);
-    showToast(`Saved ${buildDocTitle(subject, topic)}_Offline.html locally.`, 'success');
+/* =========================== PULL LIVE =========================== */
+async function handlePullLive() {
+  if (!state.settings.appsScriptUrl) {
+    openSyncModal();
+    showToast('Add your Apps Script /exec URL in Sync Status first.', 'warn');
     return;
   }
-
+  state.pulling = true;
+  updateChrome();
   try {
-    const res = await exportDocFromServer(state.settings, subject, topic, format, coverage?.docId || '');
-    if (res.fallbackOffline) {
-      const html = buildOfflineTopicDocHtml(subject, topic, [...coreRows, ...mbRows], summary);
-      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-      triggerBlobDownload(blob, `${buildDocTitle(subject, topic)}_Offline.html`);
-      showToast(res.reason, 'warn');
-    } else {
-      showToast(`Downloaded ${res.fileName}`, 'success');
-    }
+    const snap = await pullSnapshotFromServer(state.settings);
+    if (snap.tracker) state.data.tracker = snap.tracker;
+    if (snap.noteCoverage) state.data.noteCoverage = snap.noteCoverage;
+    if (snap.skeletonRows) state.data.skeletonRows = snap.skeletonRows;
+    if (snap.pyqSummary) state.data.pyqSummary = snap.pyqSummary;
+    if (Array.isArray(snap.endSummaries)) state.data.endSummaries = snap.endSummaries;
+    if (snap.examinerSummaries) state.data.examinerSummaries = snap.examinerSummaries;
+    state.data.isPreviewData = false;
+    state.data.lastPulledAt = new Date().toISOString();
+    await persistData();
+    showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${state.data.noteCoverage.length} topics.`, 'success');
   } catch (err) {
-    showToast(`Export failed: ${err.message}`, 'error');
+    showToast(`Pull failed: ${err.message}`, 'error');
+  } finally {
+    state.pulling = false;
+    renderActiveTab();
   }
 }
 
-/* =========================== TAB 3 HANDLERS =========================== */
-async function handleToggleDryRun(enabled) {
-  state.settings.dryRun = enabled;
-  await cacheSet('settings', state.settings);
-  showToast(enabled ? 'Dry-Run Mode enabled — zero live writes.' : 'LIVE Sync Mode enabled — writes hit real Sheets/Docs.', enabled ? 'warn' : 'success');
-  renderActiveTab();
-}
-
+/* =========================== SYNC STATUS MODAL =========================== */
 function openPreviewDiffModal() {
-  const diff = buildDryRunDiff(state.queue, state.data.summaryRecs || []);
+  const diff = buildDryRunDiff(state.queue, []);
   els.previewBody.innerHTML = `
     <div class="banner dry" style="margin-bottom:10px;">
       <span class="banner-icon">🛡</span>
-      <div class="banner-body"><strong>Safety Check:</strong> ${diff.operationCount} operation(s). Formula columns <code>M–R</code> in <code>PYQ_INDEX</code> &amp; computed tabs in <code>Study Tracker v4</code> are strictly read-only.</div>
+      <div class="banner-body"><strong>Formula-Safe Dry-Run:</strong> ${diff.operationCount} Revision_Status update(s). Only col <code>I</code> on subject tabs is updated.</div>
     </div>
     <div class="code-preview">${escapeHtml(JSON.stringify(diff, null, 2))}</div>
     <div class="btn-row" style="margin-top:12px;">
@@ -343,323 +218,145 @@ function openPreviewDiffModal() {
   els.previewModal.classList.add('open');
   els.previewBody.querySelector('#btn-copy-diff').addEventListener('click', () => {
     navigator.clipboard?.writeText(JSON.stringify(diff, null, 2));
-    showToast('Dry-Run diff JSON copied.', 'success');
+    showToast('Diff JSON copied.', 'success');
   });
   els.previewBody.querySelector('#btn-close-diff-ok').addEventListener('click', () => {
     els.previewModal.classList.remove('open');
   });
 }
 
-async function handleSyncNow() {
-  const res = await executeBatchSync(state.settings, state.data.summaryRecs || []);
-  await refreshQueue();
-  if (res.dryRun) {
-    openPreviewDiffModal();
-    showToast(`Dry-Run preview ready (${res.diff.operationCount} ops, 0 live writes).`, 'warn');
-  } else if (res.ok) {
-    showToast(`Synced ${res.syncedCount} item(s) to Google Sheets/Docs!`, 'success');
-  } else {
-    showToast(res.error || `${res.failedCount} item(s) failed — retained in queue.`, 'error');
-  }
-  renderActiveTab();
-}
+function openSyncModal() {
+  const pending = state.queue.filter((q) => q.status !== 'synced');
+  const isDry = state.settings.dryRun;
 
-async function handlePullSnapshot() {
-  if (!state.settings.appsScriptUrl) {
-    openSettingsModal();
-    showToast('Paste your Google Apps Script Web App URL to pull live data.', 'warn');
-    return;
-  }
-  try {
-    showToast('Pulling live snapshot from Google Workspace…', 'info');
-    const snap = await pullSnapshotFromServer(state.settings);
-    if (snap.tracker) state.data.tracker = snap.tracker;
-    if (snap.noteCoverage) state.data.noteCoverage = snap.noteCoverage;
-    if (snap.skeletonRows) state.data.skeletonRows = snap.skeletonRows;
-    if (snap.pyqHits) state.data.pyqHits = snap.pyqHits;
-    if (snap.pyqSummary) state.data.pyqSummary = snap.pyqSummary;
-    if (snap.examinerSummaries) state.data.examinerSummaries = snap.examinerSummaries;
-    state.data.isPreviewData = false;
-    state.data.lastPulledAt = new Date().toISOString();
-    await persistData();
-    showToast('Live snapshot cached locally for offline study!', 'success');
-    renderActiveTab();
-  } catch (err) {
-    showToast(`Pull failed: ${err.message}`, 'error');
-  }
-}
-
-async function handleDownloadAllOfflinePack() {
-  const covs = state.data.noteCoverage || [];
-  if (covs.length === 0) {
-    showToast('No topics cached to export.', 'warn');
-    return;
-  }
-  for (let i = 0; i < covs.length; i++) {
-    const c = covs[i];
-    await handleExportTopicDoc(c.subject, c.topic, state.settings.dryRun || !state.settings.appsScriptUrl ? 'html' : 'pdf');
-  }
-  showToast(`Exported offline pack for ${covs.length} Topic Doc(s).`, 'success');
-}
-
-async function handleQueueSkeletonUpload(payload, opts = {}) {
-  const subject = payload.subject;
-  const topic = sanitizeTopicName(payload.topic);
-  const incomingRows = payload.rows || [];
-  const dryPreviewOnly = Boolean(opts.dryPreviewOnly);
-
-  // Calculate added/updated counts safely
-  let added = 0;
-  let updated = 0;
-  for (const r of incomingRows) {
-    const exists = state.data.skeletonRows.some(
-      (ex) => ex.subject === subject && ex.topic === topic && String(ex.page) === String(r.page) && String(ex.qNo) === String(r.qNo)
-    );
-    if (exists) updated++;
-    else added++;
-  }
-
-  // Only mutate local Skeleton cache when user confirms LIVE push (not Dry-Run preview)
-  if (!dryPreviewOnly) {
-    for (const r of incomingRows) {
-      const idx = state.data.skeletonRows.findIndex(
-        (ex) => ex.subject === subject && ex.topic === topic && String(ex.page) === String(r.page) && String(ex.qNo) === String(r.qNo)
-      );
-      if (idx >= 0) {
-        const existing = state.data.skeletonRows[idx];
-        const keepStatus = existing.revisionStatus && existing.revisionStatus !== 'Not Started'
-          ? existing.revisionStatus
-          : (r.revisionStatus || 'Not Started');
-        state.data.skeletonRows[idx] = { ...existing, ...r, subject, topic, revisionStatus: keepStatus };
-      } else {
-        state.data.skeletonRows.push({
-          ...r,
-          subject,
-          topic,
-          revisionStatus: r.revisionStatus || 'Not Started',
-          reserveTag: r.reserveTag || '',
-          missType: r.missType || ''
-        });
-      }
-    }
-
-    const covIdx = state.data.noteCoverage.findIndex((c) => c.subject === subject && c.topic === topic);
-    const totalQs = state.data.skeletonRows.filter((r) => r.subject === subject && r.topic === topic).length;
-    if (covIdx >= 0) {
-      state.data.noteCoverage[covIdx].totalQs = totalQs;
-      state.data.noteCoverage[covIdx].notesPages = payload.pageRange || state.data.noteCoverage[covIdx].notesPages;
-      state.data.noteCoverage[covIdx].syncStatus = 'Queued Upsert';
-    } else {
-      state.data.noteCoverage.push({
-        subject,
-        topic,
-        notesPages: payload.pageRange || '—',
-        dateAdded: new Date().toISOString().slice(0, 10),
-        pyqIndexedThrough: '2026',
-        totalQs,
-        pyqHitsCount: 0,
-        deltaScanStatus: 'UP_TO_DATE',
-        lastDeltaScan: new Date().toISOString().slice(0, 10),
-        docId: '',
-        docUrl: '',
-        syncStatus: 'Queued Upsert'
-      });
-    }
-
-    if (payload.examinerSummary) {
-      state.data.examinerSummaries[`${subject}::${topic}`] = payload.examinerSummary;
-    }
-
-    if (Array.isArray(payload.summaryRecs) && payload.summaryRecs.length > 0) {
-      for (const rec of payload.summaryRecs) {
-        state.data.summaryRecs.push({
-          id: `REC_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          subject,
-          topic,
-          status: 'pending',
-          ...rec
-        });
-      }
-    }
-    await persistData();
-  }
-
-  await enqueueSyncItem({
-    type: 'SKELETON_UPSERT_BATCH',
-    dedupeKey: `SKEL_DOC|${subject}|${topic}|${payload.pageRange}`,
-    sheetTarget: `Skeleton_Master (${subject}) + Google Doc`,
-    summary: `${dryPreviewOnly ? '[Preview] ' : ''}Upsert ${buildDocTitle(subject, topic)} (${added} new, ${updated} upd)`,
-    payload: {
-      subject,
-      topic,
-      pageRange: payload.pageRange,
-      rows: incomingRows,
-      examinerSummary: payload.examinerSummary || null
-    }
-  });
-  await refreshQueue();
-  if (dryPreviewOnly) {
-    showToast(`Dry-Run preview ready: ${added} new, ${updated} update(s). Draft kept 24h.`, 'warn');
-  } else {
-    showToast(`Queued ${buildDocTitle(subject, topic)} for Sheet & Drive push.`, 'success');
-  }
-  renderActiveTab();
-}
-
-async function handleGenerateViaServer({ subject, topic, pageRange, files }) {
-  if (!state.settings.appsScriptUrl) {
-    showToast('Set Apps Script URL in Settings (with GEMINI_API_KEY Script Property) or use Copy Exact Prompt.', 'warn');
-    return;
-  }
-  if (!files || files.length === 0) {
-    showToast('Attach 5–8 JPG/PNG/PDF note pages first.', 'warn');
-    return;
-  }
-  try {
-    showToast(`Uploading ${files.length} page(s) to Apps Script Gemini Vision…`, 'info');
-    const encoded = [];
-    for (const f of files.slice(0, 8)) {
-      if (!f.fileObj) continue;
-      const b64 = await fileToBase64(f.fileObj);
-      encoded.push({ name: f.name, mimeType: f.type || 'image/jpeg', base64: b64 });
-    }
-    const res = await fetch(state.settings.appsScriptUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'generateSkeleton',
-        token: state.settings.apiToken || '',
-        subject,
-        topic,
-        pageRange,
-        files: encoded
-      })
-    });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Generation failed');
-    applyGeneratedDraft(data.skeleton, JSON.stringify(data.skeleton, null, 2));
-    showToast('Draft generated — review in 5Q→5A preview (auto-saved 24h)!', 'success');
-    renderActiveTab();
-  } catch (err) {
-    showToast(`Generation error: ${err.message}`, 'error');
-  }
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const str = String(reader.result || '');
-      resolve(str.split(',')[1] || '');
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-async function handleRecDecision(id, status) {
-  const rec = (state.data.summaryRecs || []).find((r) => r.id === id);
-  if (!rec) return;
-  rec.status = status;
-  await persistData();
-  showToast(`Recommendation ${status}.`, status === 'approved' ? 'success' : 'info');
-  renderActiveTab();
-}
-
-async function handleDeleteQueueItem(id) {
-  await removeQueueItem(id);
-  await refreshQueue();
-  showToast('Removed from queue.', 'info');
-  renderActiveTab();
-}
-
-function handleCopyPrompt(text) {
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).then(() => {
-      showToast('Exact Skeleton Prompt copied! Paste in Gemini app with your 5–8 note photos.', 'success');
-    }).catch(() => fallbackCopy(text));
-  } else {
-    fallbackCopy(text);
-  }
-}
-
-function fallbackCopy(text) {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand('copy');
-  document.body.removeChild(ta);
-  showToast('Exact Skeleton Prompt copied.', 'success');
-}
-
-/* =========================== SETTINGS MODAL =========================== */
-function openSettingsModal() {
-  els.settingsBody.innerHTML = `
-    <div class="field" style="margin-bottom:10px;">
-      <label for="set-gas-url">Google Apps Script Web App URL (/exec)</label>
-      <input id="set-gas-url" type="url" value="${escapeHtml(state.settings.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/…/exec">
-    </div>
-    <div class="field" style="margin-bottom:10px;">
-      <label for="set-token">Optional Sync Passphrase (matches Script Property <code>SYNC_TOKEN</code>)</label>
-      <input id="set-token" type="password" value="${escapeHtml(state.settings.apiToken)}" placeholder="Leave blank if unset">
-    </div>
-
-    <div class="card card-tight" style="margin-bottom:12px;">
+  els.syncBody.innerHTML = `
+    <div class="card card-tight" style="margin-bottom:12px;border-color:${isDry ? 'rgba(245,158,11,0.35)' : 'rgba(16,185,129,0.4)'};">
       <div class="toggle-row">
         <div>
-          <div class="fw-600 small">Dry-Run / Test Mode</div>
-          <div class="xsmall muted">Preview diffs before committing writes to Google Sheets/Docs</div>
+          <div class="fw-700 small">${isDry ? 'Dry-Run / Test Mode (ON)' : 'LIVE Push Mode (ON)'}</div>
+          <div class="xsmall muted">${isDry ? 'Previews diff safely. Zero Sheet writes.' : 'Pushes Revision_Status updates to col I.'}</div>
         </div>
-        <label class="switch">
-          <input type="checkbox" id="set-dryrun" ${state.settings.dryRun ? 'checked' : ''}>
+        <label class="switch" aria-label="Toggle Dry-Run Mode">
+          <input type="checkbox" id="modal-dryrun-toggle" ${isDry ? 'checked' : ''}>
           <span class="slider"></span>
         </label>
       </div>
     </div>
 
-    <div class="btn-row" style="margin-bottom:14px;">
-      <button type="button" class="btn btn-primary" style="flex:1;" id="btn-save-settings">Save Settings</button>
-      <button type="button" class="btn btn-ghost" id="btn-reset-demo">Reset Cache</button>
+    <div class="btn-row" style="margin-bottom:12px;">
+      <button type="button" class="btn ${isDry ? 'btn-primary' : 'btn-success'}" style="flex:1;" id="modal-push-btn">
+        ${isDry ? `Preview Sync (${pending.length})` : `Push ${pending.length} Update${pending.length === 1 ? '' : 's'}`}
+      </button>
+      <button type="button" class="btn btn-sm btn-ghost" id="modal-theme-btn">${state.settings.theme === 'dark' ? 'Light' : 'Dark'}</button>
     </div>
 
-    <div class="divider"></div>
-    <div class="small fw-700 secondary" style="margin-bottom:7px;text-transform:uppercase;letter-spacing:0.04em;">Connected Sources of Truth</div>
-    <div class="queue-list" style="max-height:none;">
-      <a class="link-item" href="${WORKSPACE_CONFIG.driveFolderUrl}" target="_blank" rel="noopener noreferrer">
-        <span><strong>NEET_MDS_2027_Workspace</strong><small>Drive · Skeleton_Docs/&lt;Subject&gt;/</small></span><span>↗</span>
-      </a>
-      <a class="link-item" href="${WORKSPACE_CONFIG.trackerSheetUrl}" target="_blank" rel="noopener noreferrer">
-        <span><strong>Study Tracker v4</strong><small>Active tracker (formulas read-only)</small></span><span>↗</span>
-      </a>
-      <a class="link-item" href="${WORKSPACE_CONFIG.pyqSheetUrl}" target="_blank" rel="noopener noreferrer">
-        <span><strong>NEET_MDS_PYQ_Master (1)</strong><small>Cols M–R protected</small></span><span>↗</span>
-      </a>
-      <a class="link-item" href="${WORKSPACE_CONFIG.skeletonSheetUrl}" target="_blank" rel="noopener noreferrer">
-        <span><strong>NEET_MDS_Skeleton_Master</strong><small>NOTE_COVERAGE + 18 Subject tabs</small></span><span>↗</span>
-      </a>
-      <a class="link-item" href="${WORKSPACE_CONFIG.referenceSheetUrl}" target="_blank" rel="noopener noreferrer">
-        <span><strong>Cram &amp; Mistakes (Read-Only Ref)</strong><small>Never written automatically</small></span><span>↗</span>
-      </a>
+    <div class="small muted" style="margin-bottom:10px;">
+      ${state.data.lastPulledAt
+        ? `Last Pull Live: ${escapeHtml(new Date(state.data.lastPulledAt).toLocaleString('en-IN'))}`
+        : 'Using offline preview cache.'}
     </div>
+
+    <details class="card card-tight" style="margin-bottom:12px;" ${pending.length > 0 ? 'open' : ''}>
+      <summary class="collapse-summary">
+        <span>Pending Status Updates</span>
+        <span class="count-chip ${pending.length > 0 ? 'accent' : 'success'}">${pending.length}</span>
+      </summary>
+      <div style="margin-top:8px;">
+        ${pending.length === 0 ? `<div class="small muted">All ratings synced.</div>` : `
+          <div class="queue-list">
+            ${pending.map((item) => `
+              <div class="queue-item">
+                <div style="min-width:0;flex:1;">
+                  <div class="fw-600">${escapeHtml(item.summary)}</div>
+                  ${item.lastError ? `<div class="xsmall text-danger">${escapeHtml(item.lastError)}</div>` : ''}
+                </div>
+                <button type="button" class="reserve-btn" style="min-height:24px;padding:1px 6px;" data-del-q="${escapeHtml(item.id)}" aria-label="Remove">✕</button>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    </details>
+
+    <details class="card card-tight">
+      <summary class="collapse-summary"><span>Connection Settings</span></summary>
+      <div style="margin-top:10px;">
+        <div class="field" style="margin-bottom:8px;">
+          <label for="set-gas-url">Apps Script Web App URL (/exec)</label>
+          <input id="set-gas-url" type="url" value="${escapeHtml(state.settings.appsScriptUrl)}">
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="set-token">Optional SYNC_TOKEN</label>
+          <input id="set-token" type="password" value="${escapeHtml(state.settings.apiToken)}" placeholder="Leave blank if unset">
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm btn-primary" style="flex:1;" id="btn-save-settings">Save</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-reset-demo">Reset Preview</button>
+        </div>
+      </div>
+    </details>
   `;
-  els.settingsModal.classList.add('open');
 
-  els.settingsBody.querySelector('#btn-save-settings').addEventListener('click', async () => {
-    state.settings.appsScriptUrl = els.settingsBody.querySelector('#set-gas-url').value.trim();
-    state.settings.apiToken = els.settingsBody.querySelector('#set-token').value;
-    state.settings.dryRun = els.settingsBody.querySelector('#set-dryrun').checked;
+  els.syncModal.classList.add('open');
+
+  els.syncBody.querySelector('#modal-dryrun-toggle').addEventListener('change', async (e) => {
+    state.settings.dryRun = e.target.checked;
     await cacheSet('settings', state.settings);
-    els.settingsModal.classList.remove('open');
-    showToast('Settings saved locally.', 'success');
+    updateChrome();
+    openSyncModal();
+  });
+
+  els.syncBody.querySelector('#modal-push-btn').addEventListener('click', async () => {
+    if (!state.settings.dryRun && pending.length > 0) {
+      const ok = window.confirm(`Push ${pending.length} Revision_Status update(s) to Google Sheets?`);
+      if (!ok) return;
+    }
+    const res = await executeBatchSync(state.settings, []);
+    await refreshQueue();
+    if (res.dryRun) {
+      els.syncModal.classList.remove('open');
+      openPreviewDiffModal();
+      showToast(`Dry-Run preview ready (${res.diff.operationCount} ops, 0 writes).`, 'warn');
+    } else if (res.ok) {
+      showToast(`Synced ${res.syncedCount} status update(s)!`, 'success');
+      openSyncModal();
+    } else {
+      showToast(res.error || `${res.failedCount} update(s) failed — kept in queue.`, 'error');
+      openSyncModal();
+    }
     renderActiveTab();
   });
 
-  els.settingsBody.querySelector('#btn-reset-demo').addEventListener('click', async () => {
+  els.syncBody.querySelector('#modal-theme-btn').addEventListener('click', async () => {
+    state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(state.settings.theme);
+    await cacheSet('settings', state.settings);
+    openSyncModal();
+  });
+
+  els.syncBody.querySelectorAll('[data-del-q]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await removeQueueItem(btn.dataset.delQ);
+      await refreshQueue();
+      updateChrome();
+      openSyncModal();
+    });
+  });
+
+  els.syncBody.querySelector('#btn-save-settings').addEventListener('click', async () => {
+    state.settings.appsScriptUrl = els.syncBody.querySelector('#set-gas-url').value.trim();
+    state.settings.apiToken = els.syncBody.querySelector('#set-token').value;
+    await cacheSet('settings', state.settings);
+    showToast('Settings saved.', 'success');
+    els.syncModal.classList.remove('open');
+    updateChrome();
+  });
+
+  els.syncBody.querySelector('#btn-reset-demo').addEventListener('click', async () => {
     state.data = structuredClone(INITIAL_SEED_DATA);
     await persistData();
-    els.settingsModal.classList.remove('open');
-    showToast('Local preview cache reset.', 'info');
+    els.syncModal.classList.remove('open');
+    showToast('Preview cache reset.', 'info');
     renderActiveTab();
   });
 }
@@ -676,55 +373,28 @@ async function init() {
   }
 
   const savedData = await cacheGet('workspace_data');
-  if (savedData) state.data = savedData;
+  // Migrate cleanly if old v7 schema lacked Revision-only volatile/mastered structure
+  if (savedData && Array.isArray(savedData.skeletonRows)) {
+    state.data = savedData;
+  }
 
   await refreshQueue();
   applyTheme(state.settings.theme);
 
-  // Navigation
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // Topbar actions
-  els.modePill.addEventListener('click', () => {
-    if (!state.online) {
-      showToast('Currently offline — changes queue safely until 4G returns.', 'warn');
-      return;
-    }
-    handleToggleDryRun(!state.settings.dryRun);
-  });
-
-  els.themeBtn.addEventListener('click', async () => {
-    state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(state.settings.theme);
-    await cacheSet('settings', state.settings);
-  });
-
-  document.getElementById('settings-open-btn').addEventListener('click', openSettingsModal);
-  document.getElementById('settings-close-btn').addEventListener('click', () => els.settingsModal.classList.remove('open'));
+  els.btnPull.addEventListener('click', handlePullLive);
+  els.btnSync.addEventListener('click', openSyncModal);
+  document.getElementById('sync-close-btn').addEventListener('click', () => els.syncModal.classList.remove('open'));
   document.getElementById('preview-close-btn').addEventListener('click', () => els.previewModal.classList.remove('open'));
+  els.syncModal.addEventListener('click', (e) => { if (e.target === els.syncModal) els.syncModal.classList.remove('open'); });
+  els.previewModal.addEventListener('click', (e) => { if (e.target === els.previewModal) els.previewModal.classList.remove('open'); });
 
-  els.settingsModal.addEventListener('click', (e) => {
-    if (e.target === els.settingsModal) els.settingsModal.classList.remove('open');
-  });
-  els.previewModal.addEventListener('click', (e) => {
-    if (e.target === els.previewModal) els.previewModal.classList.remove('open');
-  });
+  window.addEventListener('online', () => { state.online = true; updateChrome(); showToast('Back online.', 'success'); });
+  window.addEventListener('offline', () => { state.online = false; updateChrome(); showToast('Offline — saving ratings locally.', 'warn'); });
 
-  // Network listeners
-  window.addEventListener('online', () => {
-    state.online = true;
-    showToast('Connection restored — tap Sync Now when on strong 4G.', 'success');
-    renderActiveTab();
-  });
-  window.addEventListener('offline', () => {
-    state.online = false;
-    showToast('Offline — local study cache active.', 'warn');
-    renderActiveTab();
-  });
-
-  // Service worker registration (for offline Android Chrome PWA install)
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }

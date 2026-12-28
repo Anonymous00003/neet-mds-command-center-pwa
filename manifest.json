@@ -1,7 +1,7 @@
 {
   "name": "NEET MDS 2027 Command Center",
   "short_name": "MDS '27",
-  "description": "Local-first mobile study PWA backed by Google Docs and Google Sheets — GDC Mumbai Ortho 78% target",
+  "description": "Minimal Anki-style NEET MDS 2027 Revision PWA — Revisions, Q&A Recall, Volatile Numbers & End Summaries.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
