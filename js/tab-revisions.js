@@ -127,6 +127,7 @@ export function computeTopicSchedule(data, todayIso) {
 
 export function computeSubjectsProgress(data) {
   const subjectStats = (data.tracker && data.tracker.subjectStats) || {};
+  const subjectsTotal = (data.tracker && data.tracker.subjectsTotal) || null;
   const pyqSummary = data.pyqSummary || {};
   const noteCov = data.noteCoverage || [];
 
@@ -140,12 +141,13 @@ export function computeSubjectsProgress(data) {
   const rows = allCodes.map((code) => {
     const st = subjectStats[code] || {};
     const pyq = pyqSummary[code] || {};
-    const topicsCount = noteCov.filter((c) => c.subject === code).length;
+    const subCovs = noteCov.filter((c) => c.subject === code);
+    const topicsCount = subCovs.length;
 
     const lectureHrs = Number(st.lectureHrs) || 0;
-    const watchedHrs = Number(st.watchedHrs) || 0;
+    const watchedHrs = Math.max(0, Number(st.watchedHrs) || 0);
     const leftHrs = st.leftHrs !== undefined && st.leftHrs !== ''
-      ? (Number(st.leftHrs) || 0)
+      ? Math.max(0, Number(st.leftHrs) || 0)
       : Math.max(0, lectureHrs - watchedHrs);
     const hasHours = lectureHrs > 0;
     const rawDonePct = parseFloat(String(st.donePct || '').replace('%', ''));
@@ -154,12 +156,21 @@ export function computeSubjectsProgress(data) {
       : (Number.isFinite(rawDonePct) ? Math.min(100, Math.round(rawDonePct)) : 0);
     const portionLeftPct = Math.max(0, 100 - portionPct);
 
-    const pyqTotal = Number(pyq.total) || 0;
-    const pyqCovered = Number(pyq.covered) || 0;
+    const covDirect = subCovs.reduce((a, c) => a + (Number(c.pyqDirectMatched) || 0), 0);
+    const covSubjTotal = subCovs.reduce((a, c) => Math.max(a, Number(c.pyqTotalSubject) || 0), 0);
+    const covPytCov = subCovs.reduce((a, c) => Math.max(a, Number(c.pytUniqueCovered) || 0), 0);
+    const covPytTot = subCovs.reduce((a, c) => Math.max(a, Number(c.pytUniqueTotal) || 0), 0);
+
+    const pyqTotal = Number(pyq.totalUnique || pyq.total || covSubjTotal) || 0;
+    const pyqCovered = Math.max(Number(pyq.coveredUnique ?? pyq.covered) || 0, covDirect);
     const pyqPctNum = pyqTotal > 0 ? (pyqCovered / pyqTotal) * 100 : 0;
-    const pyqPctStr = pyq.coveragePct
-      ? String(pyq.coveragePct)
-      : (pyqTotal > 0 ? `${pyqPctNum.toFixed(1)}%` : '0.0%');
+    const pyqPctStr = pyqTotal > 0 ? `${pyqPctNum.toFixed(1)}%` : '0.0%';
+
+    const pytTotal = Number(pyq.pytUniqueTotal || covPytTot) || 0;
+    const pytCovered = Math.max(Number(pyq.pytUniqueCovered) || 0, covPytCov);
+    const pytPctNum = pytTotal > 0 ? (pytCovered / pytTotal) * 100 : 0;
+    const pytPctStr = pytTotal > 0 ? `${pytPctNum.toFixed(1)}%` : '0%';
+
     const eraTotal = Number(pyq.era2017Total) || 0;
     const eraCovered = Number(pyq.era2017Covered) || 0;
 
@@ -178,6 +189,10 @@ export function computeSubjectsProgress(data) {
       pyqCovered,
       pyqPctNum,
       pyqPctStr,
+      pytTotal,
+      pytCovered,
+      pytPctNum,
+      pytPctStr,
       eraTotal,
       eraCovered,
       topicsCount,
@@ -197,11 +212,19 @@ export function computeSubjectsProgress(data) {
     return a.code.localeCompare(b.code);
   });
 
-  const totalLectureHrs = rows.reduce((acc, r) => acc + r.lectureHrs, 0);
-  const totalWatchedHrs = rows.reduce((acc, r) => acc + r.watchedHrs, 0);
-  const totalLeftHrs = Math.max(0, totalLectureHrs - totalWatchedHrs);
+  // Prefer exact SUBJECTS row 24 TOTAL (e.g. 424.6 / 31.9 / 392.7) when available
+  const sumLec = rows.reduce((acc, r) => acc + r.lectureHrs, 0);
+  const sumWat = rows.reduce((acc, r) => acc + r.watchedHrs, 0);
+  const totalLectureHrs = (subjectsTotal && subjectsTotal.lectureHrs > 0) ? subjectsTotal.lectureHrs : sumLec;
+  const totalWatchedHrs = (subjectsTotal && subjectsTotal.lectureHrs > 0) ? subjectsTotal.watchedHrs : sumWat;
+  const totalLeftHrs = (subjectsTotal && subjectsTotal.lectureHrs > 0)
+    ? subjectsTotal.leftHrs
+    : Math.max(0, totalLectureHrs - totalWatchedHrs);
+
   const totalPyqIndexed = rows.reduce((acc, r) => acc + r.pyqTotal, 0);
   const totalPyqCovered = rows.reduce((acc, r) => acc + r.pyqCovered, 0);
+  const totalPytIndexed = rows.reduce((acc, r) => acc + r.pytTotal, 0);
+  const totalPytCovered = rows.reduce((acc, r) => acc + r.pytCovered, 0);
   const totalEra2017 = rows.reduce((acc, r) => acc + r.eraTotal, 0);
   const totalEra2017Covered = rows.reduce((acc, r) => acc + r.eraCovered, 0);
   const startedCount = rows.filter((r) => r.isActive).length;
@@ -209,6 +232,7 @@ export function computeSubjectsProgress(data) {
   const overallPortionPct = overallHasHours ? Math.min(100, Math.round((totalWatchedHrs / totalLectureHrs) * 100)) : 0;
   const overallLeftPct = Math.max(0, 100 - overallPortionPct);
   const overallPyqPct = totalPyqIndexed > 0 ? ((totalPyqCovered / totalPyqIndexed) * 100).toFixed(1) : '0.0';
+  const overallPytPct = totalPytIndexed > 0 ? ((totalPytCovered / totalPytIndexed) * 100).toFixed(1) : '0.0';
 
   return {
     rows,
@@ -223,6 +247,9 @@ export function computeSubjectsProgress(data) {
     totalPyqIndexed,
     totalPyqCovered,
     overallPyqPct,
+    totalPytIndexed,
+    totalPytCovered,
+    overallPytPct,
     totalEra2017,
     totalEra2017Covered
   };
@@ -294,7 +321,7 @@ export function renderTabRevisions(container, ctx) {
               ? `<strong>${fmtHrs(sp.totalWatchedHrs)}</strong> / ${fmtHrs(sp.totalLectureHrs)} (${sp.overallPortionPct}% done · ${sp.overallLeftPct}% left)`
               : `Portion hrs: <strong>Pull Live</strong>`
             }</span>
-            <span>PYQs <strong>${sp.totalPyqCovered}/${sp.totalPyqIndexed}</strong> (${sp.overallPyqPct}%)${sp.totalEra2017 > 0 ? ` · 2017+ ${sp.totalEra2017Covered}/${sp.totalEra2017}` : ''}</span>
+            <span>PYQs <strong>${sp.totalPyqCovered}/${sp.totalPyqIndexed}</strong> (${sp.overallPyqPct}%)${sp.totalPytIndexed > 0 ? ` · PYTs ${sp.overallPytPct}%` : ''}${sp.totalEra2017 > 0 ? ` · 2017+ ${sp.totalEra2017Covered}/${sp.totalEra2017}` : ''}</span>
           </div>
         </div>
 
@@ -321,9 +348,8 @@ export function renderTabRevisions(container, ctx) {
                   <div class="progress-fill ${r.barPct >= 75 ? 'success' : ''}" style="width:${r.barPct}%"></div>
                 </div>
                 <div class="sp-row-meta mono xsmall">
-                  <span>${r.hasHours ? `${r.portionPct}% cov · ${r.portionLeftPct}% left` : `Hrs pending Sheet sync`}</span>
-                  <span>${r.pyqTotal > 0 ? `${r.pyqCovered}/${r.pyqTotal} PYQs · ${escapeHtml(r.pyqPctStr)}` : '0 PYQs indexed'}</span>
-                  ${r.eraTotal > 0 ? `<span class="text-accent">2017+ Era: ${r.eraCovered}/${r.eraTotal}</span>` : ''}
+                  <span>Lecture <strong>${r.hasHours ? `${r.portionPct}%` : '—'}</strong> · PYQs <strong>${r.pyqCovered}/${r.pyqTotal}</strong> · PYTs <strong>${r.pytTotal > 0 ? escapeHtml(r.pytPctStr) : '—'}</strong></span>
+                  ${r.eraTotal > 0 ? `<span class="text-accent">2017+: ${r.eraCovered}/${r.eraTotal}</span>` : ''}
                 </div>
               </div>
             `).join('')}

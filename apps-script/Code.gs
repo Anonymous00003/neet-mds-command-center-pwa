@@ -73,9 +73,9 @@ function doGet() {
   return jsonOut({
     ok: true,
     service: 'NEET MDS 2027 Revision PWA Backend',
-    version: '1.6.0-v11',
+    version: '1.7.0-v12',
     defaultDryRun: true,
-    schemasVerified: '2026-12-28'
+    schemasVerified: '2026-12-29'
   });
 }
 
@@ -366,21 +366,36 @@ function pullSnapshot_(ids) {
     }
   }
 
-  // 2b) Study Tracker v4 — SUBJECTS (read-only: per-subject hrs & GOAT Qs remaining)
+  // 2b) Study Tracker v4 — SUBJECTS (read-only: EXACT rows 6-23, stop at row 24 TOTAL!)
+  // BUG FIX (v1.7.0): Previous code read 25 rows (6..30) and used `return` instead of `break`,
+  // so the second mini-table below TOTAL ("Days left for mock", rows 27-38) overwrote OP, CONS, and OMR
+  // (injecting -18 into OMR.watchedHrs and zeroing OP/CONS -> 0.5h / 340.3h instead of 31.9h / 424.6h).
   const subjectStats = {};
+  let subjectsTotal = null;
   const subjSh = trackerSs.getSheetByName('SUBJECTS');
   if (subjSh && subjSh.getLastRow() >= 6) {
-    const sVals = subjSh.getRange(6, 1, Math.min(subjSh.getLastRow() - 5, 25), 12).getDisplayValues();
-    sVals.forEach(function(r) {
+    const maxSubjectRows = Math.min(subjSh.getLastRow() - 5, 19); // rows 6..24 max (18 subjects + TOTAL)
+    const sVals = subjSh.getRange(6, 1, maxSubjectRows, 12).getDisplayValues();
+    for (let i = 0; i < sVals.length; i++) {
+      const r = sVals[i];
       const code = String(r[0] || '').trim();
-      if (!code || code.toUpperCase() === 'TOTAL') return;
+      if (!code) break;
+      if (code.toUpperCase() === 'TOTAL') {
+        subjectsTotal = {
+          lectureHrs: parseFloat(String(r[2] || '0').replace(/,/g, '')) || 0,
+          watchedHrs: parseFloat(String(r[3] || '0').replace(/,/g, '')) || 0,
+          leftHrs: parseFloat(String(r[4] || '0').replace(/,/g, '')) || 0,
+          donePct: String(r[5] || '').trim()
+        };
+        break; // NEVER continue past TOTAL into rows 25+ mini-tables!
+      }
       const goatTotal = Number(r[10]) || 0;
       const goatDone = Number(r[11]) || 0;
       subjectStats[code] = {
         subject: code,
-        lectureHrs: parseFloat(r[2]) || 0,
-        watchedHrs: parseFloat(r[3]) || 0,
-        leftHrs: parseFloat(r[4]) || 0,
+        lectureHrs: parseFloat(String(r[2] || '0').replace(/,/g, '')) || 0,
+        watchedHrs: parseFloat(String(r[3] || '0').replace(/,/g, '')) || 0,
+        leftHrs: parseFloat(String(r[4] || '0').replace(/,/g, '')) || 0,
         donePct: String(r[5] || '0%'),
         wbTotal: Number(r[8]) || 0,
         wbDone: Number(r[9]) || 0,
@@ -388,7 +403,7 @@ function pullSnapshot_(ids) {
         goatDone: goatDone,
         goatLeft: Math.max(0, goatTotal - goatDone)
       };
-    });
+    }
   }
 
   // Attach GOAT remaining count directly to watch plan lanes when available
@@ -401,28 +416,52 @@ function pullSnapshot_(ids) {
     }
   });
 
-  // 3) Skeleton Master — NOTE_COVERAGE (Row 1 header, A-I)
+  // 3) Skeleton Master — NOTE_COVERAGE (dynamic header read supporting new 10-col & legacy 9-col schemas)
+  // New schema: Subject | Topic | Pages_Covered | Total_Topic_Pages | PYQ_Direct_Matched |
+  //             PYQ_Total_Subject | PYT_Unique_Covered | PYT_Unique_Total | Recent_2017Plus_Pct | Last_Updated
   const noteCoverage = [];
   const covSh = skelSs.getSheetByName('NOTE_COVERAGE');
   if (covSh && covSh.getLastRow() > 1) {
-    const vals = covSh.getRange(2, 1, covSh.getLastRow() - 1, 9).getDisplayValues();
-    vals.forEach(function(r) {
-      if (!r[0] || !r[1]) return;
+    const cCols = Math.min(Math.max(10, covSh.getLastColumn()), 16);
+    const allCov = covSh.getRange(1, 1, covSh.getLastRow(), cCols).getDisplayValues();
+    const cHead = allCov[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+    for (let i = 1; i < allCov.length; i++) {
+      const r = allCov[i];
+      if (!r[0] || !r[1]) continue;
+      const obj = {};
+      cHead.forEach(function(h, idx) { obj[h] = String(r[idx] || '').trim(); });
+      const pagesCovered = obj.pages_covered || obj['notes pages'] || String(r[2] || '').trim();
+      const totalTopicPages = Number(obj.total_topic_pages) || 0;
+      const pyqDirectMatched = obj.pyq_direct_matched !== undefined && obj.pyq_direct_matched !== ''
+        ? (Number(obj.pyq_direct_matched) || 0)
+        : (Number(obj.pyq_hits_count) || 0);
+      const pyqTotalSubject = Number(obj.pyq_total_subject) || 0;
+      const pytUniqueCovered = Number(obj.pyt_unique_covered) || 0;
+      const pytUniqueTotal = Number(obj.pyt_unique_total) || 0;
+      const recentPctRaw = String(obj.recent_2017plus_pct || '').replace('%', '').trim();
       noteCoverage.push({
-        subject: String(r[0]).trim(),
-        topic: String(r[1]).trim(),
-        notesPages: String(r[2] || ''),
-        dateAdded: normalizeSheetDate_(r[3]),
-        pyqIndexedThrough: String(r[4] || ''),
-        totalQs: Number(r[5]) || 0,
-        pyqHitsCount: Number(r[6]) || 0,
-        deltaScanStatus: String(r[7] || 'Current'),
-        lastDeltaScan: normalizeSheetDate_(r[8]),
+        subject: obj.subject || String(r[0]).trim(),
+        topic: obj.topic || String(r[1]).trim(),
+        notesPages: pagesCovered,
+        pagesCovered: pagesCovered,
+        totalTopicPages: totalTopicPages,
+        pyqDirectMatched: pyqDirectMatched,
+        pyqTotalSubject: pyqTotalSubject,
+        pytUniqueCovered: pytUniqueCovered,
+        pytUniqueTotal: pytUniqueTotal,
+        recent2017Pct: recentPctRaw !== '' ? (parseFloat(recentPctRaw) || 0) : '',
+        dateAdded: normalizeSheetDate_(obj['date added'] || ''),
+        pyqIndexedThrough: obj.pyq_indexed_through || '',
+        totalQs: Number(obj.total_qs) || 0,
+        pyqHitsCount: pyqDirectMatched,
+        deltaScanStatus: obj.delta_scan_status || 'Current',
+        lastDeltaScan: normalizeSheetDate_(obj.last_updated || obj.last_delta_scan || ''),
+        lastUpdated: normalizeSheetDate_(obj.last_updated || obj.last_delta_scan || ''),
         docId: '',
         docUrl: '',
         syncStatus: 'Synced'
       });
-    });
+    }
   }
 
   // 4) Skeleton Master — all 18 subject tabs (reads ORTHO, CONS, GEN SX & any populated tab)
@@ -467,7 +506,9 @@ function pullSnapshot_(ids) {
     }
   });
 
-  // 4b) Skeleton Master — optional END_SUMMARY tab (read-only)
+  // 4b) Skeleton Master — END_SUMMARY tab (read-only)
+  // New schema: Subject | Topic | PYT_Traps_Confusions | PYT_Buzzwords_Pick_Rule |
+  //             PYT_Recent_2017Plus | Untested_Core_Lock | Last_Updated
   const endSummaries = [];
   const endSumSh = skelSs.getSheetByName('END_SUMMARY');
   if (endSumSh && endSumSh.getLastRow() > 1) {
@@ -481,17 +522,18 @@ function pullSnapshot_(ids) {
       endSummaries.push({
         subject: obj.subject || String(r[0] || '').trim(),
         topic: obj.topic || String(r[1] || '').trim(),
-        section: obj.section || obj.category || String(r[2] || '').trim(),
-        content: obj.content || obj.text || obj.summary || String(r[3] || '').trim(),
-        mustLock: obj['must-lock concepts'] || obj.must_lock || '',
-        traps: obj['confusion pairs & traps'] || obj.traps || '',
-        buzzwords: obj['buzzwords'] || obj['buzzwords -> 5-sec pick rule'] || '',
-        recent2017Plus: obj['recent 2017+ patterns'] || obj.recent_2017 || ''
+        traps: obj.pyt_traps_confusions || obj['confusion pairs & traps'] || obj.traps || '',
+        buzzwords: obj.pyt_buzzwords_pick_rule || obj.buzzwords || obj['buzzwords -> 5-sec pick rule'] || '',
+        recent2017Plus: obj.pyt_recent_2017plus || obj['recent 2017+ patterns'] || obj.recent_2017 || '',
+        mustLock: obj.untested_core_lock || obj['must-lock concepts'] || obj.must_lock || '',
+        lastUpdated: normalizeSheetDate_(obj.last_updated || ''),
+        section: obj.section || obj.category || '',
+        content: obj.content || obj.text || obj.summary || ''
       });
     }
   }
 
-  // 5a) PYQ Master — PYQ_SUMMARY (read-only: per-subject coverage %, uncovered/reverse-audit, VVV Imp)
+  // 5a) PYQ Master — PYQ_SUMMARY (read-only baseline; note sheet formulas currently cover rows 6..1659)
   const pyqSummary = {};
   const pyqSumSh = pyqSs.getSheetByName('PYQ_SUMMARY');
   if (pyqSumSh && pyqSumSh.getLastRow() >= 6) {
@@ -501,6 +543,8 @@ function pullSnapshot_(ids) {
       if (!code || code.toUpperCase() === 'TOTAL') return;
       pyqSummary[code] = {
         subject: code,
+        sheetSummaryTotal: parseInt(String(r[1] || '0').replace(/,/g, ''), 10) || 0,
+        sheetSummaryCovered: parseInt(String(r[2] || '0').replace(/,/g, ''), 10) || 0,
         total: parseInt(String(r[1] || '0').replace(/,/g, ''), 10) || 0,
         covered: parseInt(String(r[2] || '0').replace(/,/g, ''), 10) || 0,
         notYet: parseInt(String(r[3] || '0').replace(/,/g, ''), 10) || 0,
@@ -510,87 +554,30 @@ function pullSnapshot_(ids) {
         vvvCovered: parseInt(String(r[7] || '0').replace(/,/g, ''), 10) || 0,
         vvvPct: String(r[8] || ''),
         verdict: String(r[9] || ''),
+        totalAll: 0,
+        totalUnique: 0,
+        coveredUnique: 0,
         era2017Total: 0,
         era2017Covered: 0,
+        era2017Pct: '0.0%',
+        pytUniqueTotal: 0,
+        pytUniqueCovered: 0,
+        pytPct: '0.0%',
         pendingPlaceholders: 0
       };
     });
   }
 
-  // 5b) PYQ Master — PYQ_INDEX read-only lookup map + lightweight array for Q&A fallback when PYQ_HITS has NONE placeholders
-  // NEVER writes to PYQ_INDEX (cols M-R are live formulas).
-  const pyqIndexMap = {};
-  const pyqIndex = [];
-  const idxSh = pyqSs.getSheetByName('PYQ_INDEX');
-  if (idxSh && idxSh.getLastRow() > PYQ_HEADER_ROW) {
-    const idxLast = idxSh.getLastRow();
-    const idxCols = Math.min(19, Math.max(18, idxSh.getLastColumn()));
-    const idxVals = idxSh.getRange(PYQ_HEADER_ROW + 1, 1, idxLast - PYQ_HEADER_ROW, idxCols).getDisplayValues();
-    idxVals.forEach(function(r) {
-      const yr = String(r[0] || '').trim();
-      const qNo = String(r[1] || '').trim();
-      const pdfPage = String(r[2] || '').trim();
-      const subj = String(r[3] || '').trim();
-      const topic = String(r[4] || '').trim();
-      const stem = String(r[5] || '').trim();
-      const options = {
-        A: String(r[6] || '').trim(),
-        B: String(r[7] || '').trim(),
-        C: String(r[8] || '').trim(),
-        D: String(r[9] || '').trim()
-      };
-      const correct = String(r[10] || '').trim();
-      const answerSource = String(r[11] || 'PYQ_INDEX').trim();
-      const coveredRaw = String(r[12] || '').trim();
-      const covered = coveredRaw.toLowerCase() === 'covered';
-      const notesPage = String(r[13] || '').trim();
-      const notesTopic = String(r[14] || '').trim();
-      const eraScore = parseInt(String(r[15] || '0'), 10) || 0;
-      const importance = String(r[16] || '').trim();
-      const matchedIn = String(r[17] || '').trim();
-      const buzzTrap = String(r[18] || '').trim();
-      const is2017Plus = eraScore >= 4 || /(201[7-9]|202\d)/.test(yr);
-      if (subj && pyqSummary[subj] && is2017Plus) {
-        pyqSummary[subj].era2017Total++;
-        if (covered) pyqSummary[subj].era2017Covered++;
-      }
-      if (!yr || !qNo) return;
-      pyqIndexMap[yr + '|' + qNo] = {
-        stem: stem,
-        options: options,
-        correct: correct,
-        answerSource: answerSource,
-        eraScore: eraScore,
-        importance: importance,
-        buzzTrap: buzzTrap
-      };
-      if (subj && stem) {
-        pyqIndex.push({
-          year: yr,
-          qNo: qNo,
-          pdfPage: pdfPage,
-          pdfName: 'PYQ_INDEX',
-          subject: subj,
-          topic: topic,
-          stem: stem,
-          options: options,
-          correct: correct,
-          answerSource: answerSource,
-          covered: coveredRaw,
-          notesPage: notesPage,
-          notesTopic: notesTopic,
-          eraScore: eraScore,
-          importance: importance,
-          matchedIn: matchedIn,
-          buzzTrap: buzzTrap
-        });
-      }
-    });
+  function normPyqKey_(subj, yr, qNo) {
+    return String(subj || '').trim().toUpperCase() + '|' +
+      String(yr || '').trim().toLowerCase() + '|' +
+      String(qNo || '').trim().toUpperCase().replace(/^Q\.?\s*/, '');
   }
 
-  // 5c) PYQ Master — PYQ_HITS (Header Row 5, A-AF; col M Checked? (Y), col N key FORMULA, cols O-AF Quiz & Smart Retry)
-  // True NONE placeholders are counted into pendingPlaceholders; real legacy rows with empty Question_Stem are kept with stemPending: true.
-  const pyqHits = [];
+  // 5b) Read PYQ_HITS FIRST so we know exact covered keys even for PYQ_INDEX rows past row 1659
+  // (where formula col M is blank).
+  const pyqHitsRaw = [];
+  const pyqHitsKeySet = {};
   const hitsSh = pyqSs.getSheetByName('PYQ_HITS');
   if (hitsSh && hitsSh.getLastRow() > PYQ_HEADER_ROW) {
     const readCols = Math.min(Math.max(32, hitsSh.getLastColumn()), 40);
@@ -620,109 +607,258 @@ function pullSnapshot_(ids) {
     const cNextDue = colIdx_('Next_Due_Date', PYQ_HITS_QUIZ_COLS.NEXT_DUE_DATE);
     const cSuggested = colIdx_('Suggested_Status', PYQ_HITS_QUIZ_COLS.SUGGESTED_STATUS);
 
-    const vals = hitsSh.getRange(PYQ_HEADER_ROW + 1, 1, hitsSh.getLastRow() - PYQ_HEADER_ROW, readCols).getDisplayValues();
-    vals.forEach(function(r) {
+    const hVals = hitsSh.getRange(PYQ_HEADER_ROW + 1, 1, hitsSh.getLastRow() - PYQ_HEADER_ROW, readCols).getDisplayValues();
+    hVals.forEach(function(r) {
       const legacySubj = String(r[0] || '').trim();
       const matchedSubj = String(r[cMatchedSubj] || '').trim();
       const subj = matchedSubj || legacySubj;
       if (!subj) return;
 
-      const legacyTopic = String(r[1] || '').trim();
-      const matchedTopic = String(r[cMatchedTopic] || '').trim();
-      const topic = matchedTopic || legacyTopic;
-      const notesPage = String(r[2] || '').trim();
+      const legacyQNo = String(r[5] || '').trim();
+      const quizQNo = String(r[cQNo] || '').trim();
+      const pyqQNo = quizQNo || legacyQNo;
 
       const legacyYear = String(r[4] || '').trim();
       const quizYear = String(r[cYear] || '').trim();
       const pyqYear = quizYear || legacyYear;
 
-      const legacyQNo = String(r[5] || '').trim();
-      const quizQNo = String(r[cQNo] || '').trim();
-      const pyqQNo = quizQNo || legacyQNo;
-
-      const legacyFilePage = String(r[6] || '').trim();
-      const quizPdfPage = String(r[cPdfPage] || '').trim();
-      const pyqFilePage = quizPdfPage || legacyFilePage;
-
-      const pdfName = String(r[cPdfName] || '').trim();
-      const rawMatchType = String(r[cMatchType] || '').trim();
-      const rawAsked = String(r[7] || '').trim();
-      const quizStem = String(r[cStem] || '').trim();
-      const whatNotesSay = String(r[8] || '').trim();
-      const checkedY = String(r[12] || '').trim();
-      const optionsABCD = String(r[cOptions] || '').trim();
-      const quizCorrect = String(r[cCorrect] || '').trim();
-      const explanationHook = String(r[cHook] || '').trim();
-      const attemptStatus = String(r[cAttempt] || '').trim();
-      const wrongCount = parseInt(String(r[cWrong] || '0'), 10) || 0;
-      const guessCount = parseInt(String(r[cGuess] || '0'), 10) || 0;
-      const intervalDays = parseInt(String(r[cInterval] || '0'), 10) || 0;
-      const lastAttempted = normalizeSheetDate_(r[cLastAttempted]);
-      const nextDueDate = normalizeSheetDate_(r[cNextDue]);
-      const suggestedStatus = String(r[cSuggested] || 'Suggested').trim() || 'Suggested';
-
-      const joined = (pyqYear && pyqQNo && pyqQNo.toUpperCase() !== 'NONE') ? (pyqIndexMap[pyqYear + '|' + pyqQNo] || null) : null;
-      const stem = quizStem || (joined && joined.stem) || rawAsked;
-      const hasRealRef = Boolean(pyqQNo && pyqQNo.toUpperCase() !== 'NONE');
-      const isIndirect = /indirect|pending|not\s*taught|cross/i.test(rawMatchType);
-
-      if (!hasRealRef && !stem && !isIndirect) {
-        if (!pyqSummary[subj]) {
-          pyqSummary[subj] = { subject: subj, total: 0, covered: 0, notYet: 0, coveragePct: '0.0%', aiGuess: 0, vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: '', era2017Total: 0, era2017Covered: 0, pendingPlaceholders: 0 };
+      if (pyqQNo && pyqQNo.toUpperCase() !== 'NONE') {
+        pyqHitsKeySet[normPyqKey_(subj, pyqYear, pyqQNo)] = true;
+        if (legacySubj && legacySubj !== subj) {
+          pyqHitsKeySet[normPyqKey_(legacySubj, pyqYear, pyqQNo)] = true;
         }
-        pyqSummary[subj].pendingPlaceholders = (pyqSummary[subj].pendingPlaceholders || 0) + 1;
-        return;
       }
 
-      const matchType = rawMatchType ? (isIndirect ? 'INDIRECT' : 'DIRECT') : 'DIRECT';
-      const matchKey = pdfName ? (pdfName + '|' + pyqFilePage + '|' + pyqQNo) : '';
-      const compositeKey = subj + '|' + (pyqFilePage || notesPage) + '|' + pyqYear + '|' + pyqQNo;
-      const eraScore = joined ? joined.eraScore : (pyqYear.match(/202\d|201[7-9]/) ? 4 : 2);
-      const correctAnswer = quizCorrect || (joined ? joined.correct : '');
-      const hook = explanationHook || (joined && joined.buzzTrap) || whatNotesSay;
-
-      pyqHits.push({
-        matchKey: matchKey,
-        compositeKey: compositeKey,
-        matchType: matchType,
-        pdfName: pdfName,
-        pdfPage: pyqFilePage,
-        qNo: pyqQNo,
-        year: pyqYear || 'N/A',
-        subject: subj,
-        topic: topic,
-        matchedSubject: matchedSubj || legacySubj,
-        matchedTopic: matchedTopic || legacyTopic,
-        notesPage: notesPage,
-        s1QNo: String(r[3] || '').trim(),
-        questionStem: stem,
-        stem: stem,
-        stemPending: !stem,
-        optionsABCD: optionsABCD,
-        options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
-        correctAnswer: correctAnswer,
-        correct: correctAnswer,
-        explanationHook: hook,
-        buzzTrap: hook,
-        whatNotesSay: whatNotesSay,
-        matchedIn: String(r[10] || ''),
-        yearsAsked: String(r[11] || ''),
-        checkedY: checkedY,
-        attemptStatus: attemptStatus,
-        wrongCount: wrongCount,
-        guessCount: guessCount,
-        intervalDays: intervalDays,
-        lastAttempted: lastAttempted,
-        nextDueDate: nextDueDate,
-        suggestedStatus: suggestedStatus,
-        readyState: matchType === 'INDIRECT' ? 'PENDING' : 'READY',
-        eraScore: eraScore,
-        importance: joined ? joined.importance : '',
-        priority: eraScore >= 4 ? 'HIGH' : 'MED',
-        answerSource: quizCorrect ? 'PYQ_HITS' : (joined ? joined.answerSource : 'PYQ_HITS')
+      pyqHitsRaw.push({
+        r: r,
+        subj: subj,
+        legacySubj: legacySubj,
+        matchedSubj: matchedSubj,
+        legacyTopic: String(r[1] || '').trim(),
+        matchedTopic: String(r[cMatchedTopic] || '').trim(),
+        notesPage: String(r[2] || '').trim(),
+        pyqYear: pyqYear,
+        pyqQNo: pyqQNo,
+        pyqFilePage: String(r[cPdfPage] || '').trim() || String(r[6] || '').trim(),
+        pdfName: String(r[cPdfName] || '').trim(),
+        rawMatchType: String(r[cMatchType] || '').trim(),
+        rawAsked: String(r[7] || '').trim(),
+        quizStem: String(r[cStem] || '').trim(),
+        whatNotesSay: String(r[8] || '').trim(),
+        checkedY: String(r[12] || '').trim(),
+        optionsABCD: String(r[cOptions] || '').trim(),
+        quizCorrect: String(r[cCorrect] || '').trim(),
+        explanationHook: String(r[cHook] || '').trim(),
+        attemptStatus: String(r[cAttempt] || '').trim(),
+        wrongCount: parseInt(String(r[cWrong] || '0'), 10) || 0,
+        guessCount: parseInt(String(r[cGuess] || '0'), 10) || 0,
+        intervalDays: parseInt(String(r[cInterval] || '0'), 10) || 0,
+        lastAttempted: normalizeSheetDate_(r[cLastAttempted]),
+        nextDueDate: normalizeSheetDate_(r[cNextDue]),
+        suggestedStatus: String(r[cSuggested] || 'Suggested').trim() || 'Suggested'
       });
     });
   }
+
+  // 5c) PYQ Master — PYQ_INDEX read-only full scan across ALL rows (deduped counts for 2017+ & PYT topics)
+  // BUG FIX (v1.7.0): PYQ_SUMMARY formulas only cover rows 6..1659 (1,654 rows, 0 from 2017+),
+  // while PYQ_INDEX has 9,193 rows including 2,801 valid 2017+ rows past row 1659 (where col M is blank).
+  // Matching directly against pyqHitsKeySet fixes era2017Covered & aligns total/covered/2017+ denominators!
+  const pyqIndexMap = {};
+  const pyqIndex = [];
+  const seenUniqueBySubjKey = {};
+  const seen2017BySubjKey = {};
+  const seenPytTopic = {};
+  const coveredPytTopic = {};
+  const idxSh = pyqSs.getSheetByName('PYQ_INDEX');
+  if (idxSh && idxSh.getLastRow() > PYQ_HEADER_ROW) {
+    const idxLast = idxSh.getLastRow();
+    const idxCols = Math.min(19, Math.max(18, idxSh.getLastColumn()));
+    const idxVals = idxSh.getRange(PYQ_HEADER_ROW + 1, 1, idxLast - PYQ_HEADER_ROW, idxCols).getDisplayValues();
+    const valid2017Rx = /\b(201[7-9]|202[0-6])\b/;
+
+    idxVals.forEach(function(r) {
+      const yr = String(r[0] || '').trim();
+      const qNo = String(r[1] || '').trim();
+      const pdfPage = String(r[2] || '').trim();
+      const subj = String(r[3] || '').trim();
+      const topic = String(r[4] || '').trim();
+      const stem = String(r[5] || '').trim();
+      if (!subj || !yr || !qNo) return;
+
+      const options = {
+        A: String(r[6] || '').trim(),
+        B: String(r[7] || '').trim(),
+        C: String(r[8] || '').trim(),
+        D: String(r[9] || '').trim()
+      };
+      const correct = String(r[10] || '').trim();
+      const answerSource = String(r[11] || 'PYQ_INDEX').trim();
+      const coveredRaw = String(r[12] || '').trim();
+      const normKey = normPyqKey_(subj, yr, qNo);
+      const isCovered = Boolean(pyqHitsKeySet[normKey]) || coveredRaw.toLowerCase() === 'covered';
+      const notesPage = String(r[13] || '').trim();
+      const notesTopic = String(r[14] || '').trim();
+      const eraScore = parseInt(String(r[15] || '0'), 10) || 0;
+      const importance = String(r[16] || '').trim();
+      const matchedIn = String(r[17] || '').trim();
+      const buzzTrap = String(r[18] || '').trim();
+      const isValid2017Plus = valid2017Rx.test(yr);
+
+      if (!pyqSummary[subj]) {
+        pyqSummary[subj] = {
+          subject: subj, sheetSummaryTotal: 0, sheetSummaryCovered: 0,
+          total: 0, covered: 0, notYet: 0, coveragePct: '0.0%', aiGuess: 0,
+          vvvTotal: 0, vvvCovered: 0, vvvPct: '', verdict: '',
+          totalAll: 0, totalUnique: 0, coveredUnique: 0,
+          era2017Total: 0, era2017Covered: 0, era2017Pct: '0.0%',
+          pytUniqueTotal: 0, pytUniqueCovered: 0, pytPct: '0.0%',
+          pendingPlaceholders: 0
+        };
+      }
+      pyqSummary[subj].totalAll++;
+
+      if (!seenUniqueBySubjKey[normKey]) {
+        seenUniqueBySubjKey[normKey] = true;
+        pyqSummary[subj].totalUnique++;
+        if (isCovered) pyqSummary[subj].coveredUnique++;
+
+        if (isValid2017Plus && !seen2017BySubjKey[normKey]) {
+          seen2017BySubjKey[normKey] = true;
+          pyqSummary[subj].era2017Total++;
+          if (isCovered) pyqSummary[subj].era2017Covered++;
+        }
+
+        // Export deduped PYQ_INDEX fallback cards (only rows with stem, cap kept lightweight)
+        if (stem) {
+          pyqIndex.push({
+            year: yr,
+            qNo: qNo,
+            pdfPage: pdfPage,
+            pdfName: 'PYQ_INDEX',
+            subject: subj,
+            topic: topic,
+            stem: stem,
+            options: options,
+            correct: correct,
+            answerSource: answerSource,
+            covered: isCovered ? 'Covered' : 'NOT YET',
+            notesPage: notesPage,
+            notesTopic: notesTopic,
+            eraScore: eraScore || (isValid2017Plus ? 4 : 2),
+            importance: importance,
+            matchedIn: matchedIn,
+            buzzTrap: buzzTrap
+          });
+        }
+      }
+
+      if (topic) {
+        const pytKey = subj.toUpperCase() + '|' + topic.toLowerCase();
+        if (!seenPytTopic[pytKey]) {
+          seenPytTopic[pytKey] = true;
+          pyqSummary[subj].pytUniqueTotal++;
+        }
+        if (isCovered && !coveredPytTopic[pytKey]) {
+          coveredPytTopic[pytKey] = true;
+          pyqSummary[subj].pytUniqueCovered++;
+        }
+      }
+
+      pyqIndexMap[subj + '|' + yr + '|' + qNo] = {
+        stem: stem,
+        options: options,
+        correct: correct,
+        answerSource: answerSource,
+        eraScore: eraScore || (isValid2017Plus ? 4 : 2),
+        importance: importance,
+        buzzTrap: buzzTrap
+      };
+      pyqIndexMap[yr + '|' + qNo] = pyqIndexMap[subj + '|' + yr + '|' + qNo];
+    });
+  }
+
+  // Finalize consistent per-subject denominators & percentages
+  Object.keys(pyqSummary).forEach(function(code) {
+    const ps = pyqSummary[code];
+    if (ps.totalUnique > 0) {
+      ps.total = ps.totalUnique;
+      ps.covered = ps.coveredUnique;
+      ps.notYet = Math.max(0, ps.totalUnique - ps.coveredUnique);
+      ps.coveragePct = ((ps.coveredUnique / ps.totalUnique) * 100).toFixed(1) + '%';
+    }
+    ps.era2017Pct = ps.era2017Total > 0 ? ((ps.era2017Covered / ps.era2017Total) * 100).toFixed(1) + '%' : '0.0%';
+    ps.pytPct = ps.pytUniqueTotal > 0 ? ((ps.pytUniqueCovered / ps.pytUniqueTotal) * 100).toFixed(1) + '%' : '0.0%';
+  });
+
+  // 5d) Build finalized pyqHits array (with PYQ_INDEX join & stemPending flag)
+  const pyqHits = [];
+  pyqHitsRaw.forEach(function(h) {
+    const subj = h.subj;
+    const pyqYear = h.pyqYear;
+    const pyqQNo = h.pyqQNo;
+    const joined = (pyqYear && pyqQNo && pyqQNo.toUpperCase() !== 'NONE')
+      ? (pyqIndexMap[subj + '|' + pyqYear + '|' + pyqQNo] || pyqIndexMap[pyqYear + '|' + pyqQNo] || null)
+      : null;
+    const stem = h.quizStem || (joined && joined.stem) || h.rawAsked;
+    const hasRealRef = Boolean(pyqQNo && pyqQNo.toUpperCase() !== 'NONE');
+    const isIndirect = /indirect|pending|not\s*taught|cross/i.test(h.rawMatchType);
+
+    if (!hasRealRef && !stem && !isIndirect) {
+      if (pyqSummary[subj]) {
+        pyqSummary[subj].pendingPlaceholders = (pyqSummary[subj].pendingPlaceholders || 0) + 1;
+      }
+      return;
+    }
+
+    const matchType = h.rawMatchType ? (isIndirect ? 'INDIRECT' : 'DIRECT') : 'DIRECT';
+    const matchKey = h.pdfName ? (h.pdfName + '|' + h.pyqFilePage + '|' + pyqQNo) : '';
+    const compositeKey = subj + '|' + (h.pyqFilePage || h.notesPage) + '|' + pyqYear + '|' + pyqQNo;
+    const eraScore = joined ? joined.eraScore : (pyqYear.match(/\b(201[7-9]|202[0-6])\b/) ? 4 : 2);
+    const correctAnswer = h.quizCorrect || (joined ? joined.correct : '');
+    const hook = h.explanationHook || (joined && joined.buzzTrap) || h.whatNotesSay;
+
+    pyqHits.push({
+      matchKey: matchKey,
+      compositeKey: compositeKey,
+      matchType: matchType,
+      pdfName: h.pdfName,
+      pdfPage: h.pyqFilePage,
+      qNo: pyqQNo,
+      year: pyqYear || 'N/A',
+      subject: subj,
+      topic: h.matchedTopic || h.legacyTopic,
+      matchedSubject: h.matchedSubj || h.legacySubj,
+      matchedTopic: h.matchedTopic || h.legacyTopic,
+      notesPage: h.notesPage,
+      s1QNo: String(h.r[3] || '').trim(),
+      questionStem: stem,
+      stem: stem,
+      stemPending: !stem,
+      optionsABCD: h.optionsABCD,
+      options: joined ? joined.options : { A: '', B: '', C: '', D: '' },
+      correctAnswer: correctAnswer,
+      correct: correctAnswer,
+      explanationHook: hook,
+      buzzTrap: hook,
+      whatNotesSay: h.whatNotesSay,
+      matchedIn: String(h.r[10] || ''),
+      yearsAsked: String(h.r[11] || ''),
+      checkedY: h.checkedY,
+      attemptStatus: h.attemptStatus,
+      wrongCount: h.wrongCount,
+      guessCount: h.guessCount,
+      intervalDays: h.intervalDays,
+      lastAttempted: h.lastAttempted,
+      nextDueDate: h.nextDueDate,
+      suggestedStatus: h.suggestedStatus,
+      readyState: matchType === 'INDIRECT' ? 'PENDING' : 'READY',
+      eraScore: eraScore,
+      importance: joined ? joined.importance : '',
+      priority: eraScore >= 4 ? 'HIGH' : 'MED',
+      answerSource: h.quizCorrect ? 'PYQ_HITS' : (joined ? joined.answerSource : 'PYQ_HITS')
+    });
+  });
 
   // 6) Attach Drive Topic Doc IDs/URLs if present inside Skeleton_Docs/<Subject>/
   try {
@@ -742,13 +878,14 @@ function pullSnapshot_(ids) {
 
   return {
     ok: true,
-    backendVersion: '1.6.0-v11',
-    schemasVerified: '2026-12-28',
+    backendVersion: '1.7.0-v12',
+    schemasVerified: '2026-12-29',
     tracker: {
       asOfDate: new Date().toISOString().slice(0, 10),
-      releasedHrs: releasedHrs,
-      watchedHrs: watchedHrs,
-      leftHrs: leftHrs,
+      releasedHrs: subjectsTotal ? subjectsTotal.lectureHrs : releasedHrs,
+      watchedHrs: subjectsTotal ? subjectsTotal.watchedHrs : watchedHrs,
+      leftHrs: subjectsTotal ? subjectsTotal.leftHrs : leftHrs,
+      subjectsTotal: subjectsTotal,
       forecastFinishDate: forecastFinishDate || '2027-03-14',
       forecastRemark: forecastRemark,
       watchPlan: watchPlan,
@@ -762,7 +899,7 @@ function pullSnapshot_(ids) {
     pyqHits: pyqHits,
     pyqIndex: pyqIndex,
     pyqSummary: pyqSummary,
-    note: 'Live read-only snapshot loaded: NOTE_COVERAGE, REVISIONS, 18 Skeleton tabs, END_SUMMARY, PYQ_HITS (O:AF), PYQ_INDEX (read-only), and PYQ_SUMMARY.'
+    note: 'Live read-only snapshot v1.7.0-v12: exact SUBJECTS rows 6-23 + TOTAL row 24, deduped PYQ_INDEX/2017+/PYT counts, NOTE_COVERAGE (10-col), END_SUMMARY, and PYQ_HITS (O:AF).'
   };
 }
 
@@ -1174,6 +1311,8 @@ function upsertSkeletonBatchAndDoc_(skelSs, ids, payload) {
 
   if (covSh) {
     const cVals = covSh.getDataRange().getDisplayValues();
+    const cHead = cVals[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+    const isNewSchema = cHead.indexOf('pages_covered') >= 0;
     let found = -1;
     for (let i = 1; i < cVals.length; i++) {
       if (String(cVals[i][0]).trim() === subject && String(cVals[i][1]).trim() === topic) {
@@ -1182,7 +1321,16 @@ function upsertSkeletonBatchAndDoc_(skelSs, ids, payload) {
       }
     }
     const today = new Date().toISOString().slice(0, 10);
-    if (found > 0) {
+    if (isNewSchema) {
+      if (found > 0) {
+        covSh.getRange(found, 3).setValue(payload.pageRange || cVals[found - 1][2]);
+        covSh.getRange(found, 10).setValue(today);
+      } else {
+        const pgNums = String(payload.pageRange || '').match(/\d+/g) || [];
+        const totalPgs = pgNums.length ? Math.max.apply(null, pgNums.map(Number)) : 0;
+        covSh.appendRow([subject, topic, payload.pageRange || '', totalPgs, 0, 0, 0, 0, 0, today]);
+      }
+    } else if (found > 0) {
       covSh.getRange(found, 3).setValue(payload.pageRange || cVals[found - 1][2]);
       covSh.getRange(found, 6).setValue(allTopicRows.length);
       covSh.getRange(found, 8).setValue('UP_TO_DATE');

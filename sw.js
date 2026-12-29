@@ -1,9 +1,9 @@
 /* ==========================================================================
-   NEET MDS 2027 Revision PWA — Service Worker (v11)
+   NEET MDS 2027 Revision PWA — Service Worker (v12)
    Cache-first offline app shell; network-only for Apps Script / Sheets calls.
    ========================================================================== */
 
-const CACHE_NAME = 'neet-mds-2027-v11';
+const CACHE_NAME = 'neet-mds-2027-v12';
 const APP_SHELL = [
   './',
   './index.html',

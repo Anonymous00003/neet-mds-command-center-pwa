@@ -107,7 +107,7 @@ export function renderTabSummary(container, ctx) {
     ${visible.length === 0 ? `
       <div class="card empty-state">
         <p style="margin:0 0 8px;">No <strong>END_SUMMARY</strong> entry for <strong>${escapeHtml(selectedSubject)}</strong> yet.</p>
-        <p class="small muted" style="margin:0;">Add rows to an <code>END_SUMMARY</code> tab in <strong>NEET_MDS_Skeleton_Master</strong> (<code>Subject | Topic | Section | Content</code>), then tap <strong>Pull Live</strong>.</p>
+        <p class="small muted" style="margin:0;">Add rows to <code>END_SUMMARY</code> in <strong>NEET_MDS_Skeleton_Master</strong> (<code>Subject | Topic | PYT_Traps_Confusions | PYT_Buzzwords_Pick_Rule | PYT_Recent_2017Plus | Untested_Core_Lock | Last_Updated</code>), then tap <strong>Pull Live</strong>.</p>
       </div>
     ` : visible.map((s) => `
       <section class="summary-box" style="margin-top:0;margin-bottom:14px;">

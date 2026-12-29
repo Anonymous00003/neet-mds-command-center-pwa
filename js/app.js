@@ -86,8 +86,8 @@ function updateChrome() {
     banners.push(`<div class="banner offline"><span class="banner-icon">📡</span><div class="banner-body"><strong>Offline.</strong> All Anki &amp; PYQ ratings save locally and sync later.</div></div>`);
   } else if (state.data.isPreviewData) {
     banners.push(`<div class="banner dry"><span class="banner-icon">🧪</span><div class="banner-body"><strong>Preview cache</strong> (Dry-Run ON). Tap <strong>Pull Live</strong> to load your Google Sheets.</div></div>`);
-  } else if (!state.data.backendVersion || state.data.backendVersion < '1.6.0') {
-    banners.push(`<div class="banner dry"><span class="banner-icon">⚠️</span><div class="banner-body"><strong>Old Apps Script backend (${escapeHtml(state.data.backendVersion || 'v1.1.0')}).</strong> Re-deploy <code>Code.gs v1.6.0-v11</code> to unlock <code>PYQ_INDEX</code> MCQs, <code>PYQ_HITS O:AF</code>, and 18-subject hours.</div></div>`);
+  } else if (parseFloat(String(state.data.backendVersion || '0')) < 1.7) {
+    banners.push(`<div class="banner dry"><span class="banner-icon">⚠️</span><div class="banner-body"><strong>Old Apps Script backend (${escapeHtml(state.data.backendVersion || 'v1.1.0')}).</strong> Push &amp; redeploy <code>Code.gs v1.7.0-v12</code> to fix <code>SUBJECTS</code> hours (424.6h/31.9h), <code>2017+</code> counts, and <code>NOTE_COVERAGE</code>.</div></div>`);
   }
   els.banners.innerHTML = banners.join('');
 }
@@ -261,8 +261,8 @@ async function handlePullLive() {
     await persistData();
     const pyqCount = Array.isArray(state.data.pyqHits) ? state.data.pyqHits.length : 0;
     const idxCount = Array.isArray(state.data.pyqIndex) ? state.data.pyqIndex.length : 0;
-    if (!state.data.backendVersion || state.data.backendVersion < '1.6.0') {
-      showToast(`Pulled live (old Apps Script): ${state.data.skeletonRows.length} Q&As. Re-deploy Code.gs v1.6.0-v11!`, 'warn');
+    if (parseFloat(String(state.data.backendVersion || '0')) < 1.7) {
+      showToast(`Pulled live (old Apps Script): ${state.data.skeletonRows.length} Q&As. Push Code.gs v1.7.0-v12!`, 'warn');
     } else {
       showToast(`Pulled live: ${state.data.skeletonRows.length} Q&As, ${pyqCount} PYQ_HITS, ${idxCount} PYQ_INDEX.`, 'success');
     }
